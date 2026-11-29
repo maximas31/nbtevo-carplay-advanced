@@ -424,6 +424,41 @@ on the next library. Log: `/dev/shmem/cppinch.log` (with `debug_log`: the first 
     (`zoom_place`); the fingers are kept on the screen.
   - Rotation then no longer moves the CarPlay focus.
 
+- **CarPlay alternate-screen probe** (`src/altscreen.h`, included by `pinch.c`; test switch `alt_screen`; unverified in the car).
+  - The question: does an iPhone ask this receiver for CarPlay's alternate screen, the instrument-cluster map? The CarPlay Developer
+    Guide puts it at iOS 15.4 or later, for navigation apps that declare `CPSupportsInstrumentClusterNavigationScene`.
+  - The stock receiver (`libconn_carplay.so`, AirPlay 280.33.8 in every NBT Evo ID6 image, 007_001_016 to 007_051_002):
+    - `AirPlayReceiverSessionSetup` takes only the stream types 100..102 and 110 (a jump table on type - 100); 111, the alternate
+      screen, goes to "Unsupported stream type";
+    - a session holds one screen (a flag at +0x14e8, the object at +0x14ec);
+    - the `displays` property (`AirPlayReceiverSessionPlatformCopyProperty`, which `/info`'s `AirPlayCopyServerInfo` asks for) is
+      a one-entry array from `AirPlayReceiverSessionScreen_CopyDisplaysInfo`, with uuid, edid, features, primaryInputDevice,
+      maxFPS, widthPhysical / heightPhysical and widthPixels / heightPixels: no `type`, no `viewAreas`.
+  - A receiver with the feature (the BMW ID8 one, Cinemo SDK 24.51.3; LIVI's `livi-cp`) announces a second display of type 111 with
+    view areas and the feature names. The probe does that and logs the answer:
+    - for `displays`, a new array: the main display (a copy, with `type` 110) and an alternate one (type 111, its own made-up
+      uuid, the size, 30 frames a second, features 0, one view area of the whole size with a safe area of the same size);
+    - `/info`: logs features, sourceVersion and extendedFeatures; with the third number, it adds `altScreen` and `viewAreas` to
+      extendedFeatures;
+    - each SETUP: logs the stream types and the result.
+  - The probe does not take the second stream: a SETUP for 111 still goes to the stock code, which refuses it. Whether a refused 111
+    SETUP ends the phone's whole session is one of the things the probe shows.
+  - The switch file: `alt_screen` "[width] [height] [extendedFeatures 0|1] [main type 0|1]", defaults 640 480 0 1. It is read once
+    at the first call; without it all three hooks only call the original.
+  - The plugin writes the Connectivity wrapper while `alt_screen` exists (`needConn`, read at the HMI's start). Removing the switch
+    leaves the wrapper until an iDrive-control option changes; with the switch gone the hooks only pass through. Full install only:
+    HUD-only installs have no `libcppinch.so`.
+  - All three are libconn_carplay.so's own exported functions, called through its PLT; their signatures are those of Apple's CarPlay
+    communication plug-in, checked against the disassembly of 007_051_002. The CF functions are the library's own CFLite (the
+    `kCFL...CallBacksCFLTypes` tables), present in 007_001_016, 007_051_002 and the 1703 car's copy. If one is missing, the probe
+    is off.
+  - Log: `/dev/shmem/cppinch.log`, lines `altscreen: ...` (at most 200 a Connectivity run). Test: `tests/test_altscreen.py`
+    (a stand-in library with a small CFLite).
+  - Next, if the phone asks for 111: set up a second `AirPlayReceiverSessionScreen` in the SETUP hook (`_Create`, `_Setup`, the
+    keys as the 110 path does them: `AirPlay_DeriveAESKeySHA512ForScreen` + `_SetSecurityInfo`, or the internal ChaCha key
+    function, 0x53ea0 in 007_051_002, + `_SetChaChaSecurityInfo`), and hand its decrypted H.264
+    (`ScreenStreamProcessData`, from `libconn_carplay_video_mmr.so`) to a pipe instead of a second renderer window.
+
 ## Route guidance from the iPhone (`src/rghook.c`)
 
 The 2017 iAP2 stack (mm-ipod, "Media 1.0.70") predates CarPlay route guidance. `librghook.so` is preloaded into mm-ipod and touches
@@ -1100,7 +1135,7 @@ built and checked against the package's layouts only, **untested in a car** (nor
 | `/var/opt/hmi/data/rw/carplaymenu/` | switches; the generated `Spec_State_Merged.pbw` (MINI) or `Spec_State_Merged-common.pbw` (BMW), `carplay.ini`, `carplay-conn.ini`; the wrappers `mm-ipod` and `Connectivity`; `bin/` copies of the originals; `cluster`; `boot_pending`, `boot_strikes`, `safe_mode`; `menu_v2` |
 | switch files | `fullscreen`, `remap_knob`, `remap_touchpad`, `tap_click`, `two_finger`, `touchpad_mm`, `knob_zoom`, `hud_guidance`, `hud_fill`, `hud_blink`, `hud_colour`, `hud_debug`, `hud_car` |
 | kept by the plugin / installer | `hud_handles`, `hud_handles_2` (the navigation's set-up), `hud_texts_seen` (its text fields, 1.5.0), `idrive6` (the HUD-only install on iDrive 6, 1.5.0), `carplay-conn.ours` (the HUD-only menu wrote `carplay-conn.ini`, 1.5.0), `cluster` |
-| test switches | `fullscreen_ini`, `no_pinch`, `knob_nudge`, `knob_repeat`, `no_knob_repeat`, `zoom_reverse`, `touchpad_tilts`, `media_gestures`, `touch_log`, `ctl_log`, `hud_box_6wa`, `hud_box`, `hud_comma`, `hud_tx`, `hud_inst`, `hud_text`, `hud_text_enc`, `hud_text_handles`, `hud_box_2`, `hud_street`, `hud_car`, `hud_mono`, `hud_convex`, `hud_profile`, `hud_colours`, `keep_start_marker`, `screen_size`, `zoom_at`, `kombi_road_max`, `kombi_road_ruler` |
+| test switches | `fullscreen_ini`, `no_pinch`, `knob_nudge`, `knob_repeat`, `no_knob_repeat`, `zoom_reverse`, `touchpad_tilts`, `media_gestures`, `alt_screen`, `touch_log`, `ctl_log`, `hud_box_6wa`, `hud_box`, `hud_comma`, `hud_tx`, `hud_inst`, `hud_text`, `hud_text_enc`, `hud_text_handles`, `hud_box_2`, `hud_street`, `hud_car`, `hud_mono`, `hud_convex`, `hud_profile`, `hud_colours`, `keep_start_marker`, `screen_size`, `zoom_at`, `kombi_road_max`, `kombi_road_ruler` |
 | `/dev/shmem/carplaymenu-knob`, `-pad` | plugin -> libcppinch: directions, both touchpad fingers |
 | `/dev/shmem/carplaymenu-hudcmd` | the HUDTerminal test channel |
 | `/dev/shmem/carplaymenu-kombi.shown`, `-most.shown` | markers: the pid of the mm-ipod with an arrow shown |
