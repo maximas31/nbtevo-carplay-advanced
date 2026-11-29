@@ -629,6 +629,7 @@ u32 g_nHide;
 // made the comma a space ("1 5 km", car-reported on an F31). The distance's comma goes as a point ("1.5"), as the plugin's own
 // metres fallback writes it; with hud_comma it goes as it is. Commas in the street stay spaces.
 bool g_comma;
+u32 g_drawTx;  // hud_tx: the drawing calls' DSI transmission type (0 or 4; see call())
 // hud_colour_day: the effect colour while the HMI's CarPlay night mode says day (g_night 0). The F54's palette differs by day: its
 // colour 5, orange at night, is green by day (car-reported 2026-11-18); which index is orange by day is not measured yet
 // (hud_probe.sh colours in daylight). Without the file the effect colour is the same day and night.
@@ -913,6 +914,10 @@ void chooseBox() {
       g_hide[g_nHide++] = (u16)hv[i];
   if (g_nHide)
     logf1("CarPlayMenu: HUD: hud_hide: %u handle(s) made invisible on every picture", g_nHide);
+  u32 tx = 0;
+  g_drawTx = readSwitch("hud_tx", &tx, 0) && tx == 4 ? 4 : 0;
+  if (g_drawTx && g_log)
+    g_log("CarPlayMenu: HUD: drawing calls with transmission type 4 (switch hud_tx)");
   g_comma = readSwitch("hud_comma", 0, 0);
   if (g_comma && g_log)
     g_log("CarPlayMenu: HUD: the distance's decimal comma sent as it is (switch hud_comma)");
@@ -1094,9 +1099,14 @@ u16 mirrorHost() {
 }
 // Every drawing call goes to the terminal drawn on and, while g_mirror, to the other one with its handles: all of them start with a
 // handle, SwitchVisibility (20E) with two. Not the size question (C04): its answer steers this terminal only. primary: only here.
-bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = 0) {
+// hud_tx (issue #41): the DSI transmission type of the drawing calls. 0 (the default) as before; 4 as the BMW navigation's own calls (a MINI
+// F56 with a 6WB-only cluster drew only with 4). tx = kTxSwitch: take the switch; an explicit 0 or 4 (the size questions) stays.
+const u32 kTxSwitch = ~0u;
+bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = kTxSwitch) {
   if (!g_registered || !g_host)
     return false;
+  if (tx == kTxSwitch)
+    tx = g_drawTx;
   dbgOut(fkt, d, n);
   noteSent(fkt, d, n);
   bool ok = send(g_host, kFBlock, g_inst, fkt, kOpStartResultAck, d, n, tx);
@@ -1117,7 +1127,7 @@ bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = 0) {
       box2Points(m, n);
     noteSent(fkt, m, n);
     usleep(5000);
-    send(mh, kFBlock, instOf(1 - slotOf(g_inst)), fkt, kOpStartResultAck, m, n);
+    send(mh, kFBlock, instOf(1 - slotOf(g_inst)), fkt, kOpStartResultAck, m, n, tx);
   }
   usleep(20000);  // like the navigation: one call at a time, no bursts
   return ok;

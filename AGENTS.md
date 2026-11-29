@@ -614,6 +614,9 @@ double buffers. The HUD shows what the cluster's guidance shows. `hud.h` does th
     A SetText with Hangul refused within 3 s sets `g_roman` and redraws with Hangul romanized (`romanSyllable`, Revised Romanization
     by syllable, words capitalised); `hud_text_enc` `roman` sets it from the start. Issue #27's HmiMain3D `233ac909…` is a second
     1903 Build 41 variant (not `027cf939…`).
+  - **Transmission type** (`hud_tx`, issue #41): the drawing calls go with DSI transmission type 0 unless the switch file holds `4`, the type
+    the BMW navigation's own HUDTerminal calls use; a MINI F56 with a 6WB-only cluster drew only with 4 (niz93's fork, not compared
+    with 0 in a controlled test). The size questions keep asking with both types.
   - **Texts** (`textChar`): the distance's decimal comma goes as a point ("1,5 km" showed "1 5 km" on an F31, issue #12; `hud_comma`
     keeps it); typographic spaces / dashes / quotes become plain ones and invisible format characters (soft hyphen, zero width,
     direction marks, BOM) are left out: Yandex Navi's street names stopped showing (2026-11-18, MINI) while Apple's and Google's did,
@@ -1078,7 +1081,7 @@ built and checked against the package's layouts only, **untested in a car** (nor
 | `/var/opt/hmi/data/rw/carplaymenu/` | switches; the generated `Spec_State_Merged.pbw` (MINI) or `Spec_State_Merged-common.pbw` (BMW), `carplay.ini`, `carplay-conn.ini`; the wrappers `mm-ipod` and `Connectivity`; `bin/` copies of the originals; `cluster`; `boot_pending`, `boot_strikes`, `safe_mode`; `menu_v2` |
 | switch files | `fullscreen`, `remap_knob`, `remap_touchpad`, `tap_click`, `two_finger`, `touchpad_mm`, `knob_zoom`, `hud_guidance`, `hud_fill`, `hud_blink`, `hud_colour`, `hud_debug`, `hud_car` |
 | kept by the plugin / installer | `hud_handles`, `hud_handles_2` (the navigation's set-up), `hud_texts_seen` (its text fields, 1.5.0), `idrive6` (the HUD-only install on iDrive 6, 1.5.0), `carplay-conn.ours` (the HUD-only menu wrote `carplay-conn.ini`, 1.5.0), `cluster` |
-| test switches | `fullscreen_ini`, `no_pinch`, `knob_nudge`, `knob_repeat`, `no_knob_repeat`, `zoom_reverse`, `touchpad_tilts`, `media_gestures`, `touch_log`, `ctl_log`, `hud_box_6wa`, `hud_box`, `hud_comma`, `hud_inst`, `hud_text`, `hud_text_enc`, `hud_text_handles`, `hud_box_2`, `hud_street`, `hud_car`, `hud_mono`, `hud_convex`, `hud_profile`, `hud_colours`, `keep_start_marker`, `screen_size`, `zoom_at`, `kombi_road_max`, `kombi_road_ruler` |
+| test switches | `fullscreen_ini`, `no_pinch`, `knob_nudge`, `knob_repeat`, `no_knob_repeat`, `zoom_reverse`, `touchpad_tilts`, `media_gestures`, `touch_log`, `ctl_log`, `hud_box_6wa`, `hud_box`, `hud_comma`, `hud_tx`, `hud_inst`, `hud_text`, `hud_text_enc`, `hud_text_handles`, `hud_box_2`, `hud_street`, `hud_car`, `hud_mono`, `hud_convex`, `hud_profile`, `hud_colours`, `keep_start_marker`, `screen_size`, `zoom_at`, `kombi_road_max`, `kombi_road_ruler` |
 | `/dev/shmem/carplaymenu-knob`, `-pad` | plugin -> libcppinch: directions, both touchpad fingers |
 | `/dev/shmem/carplaymenu-hudcmd` | the HUDTerminal test channel |
 | `/dev/shmem/carplaymenu-kombi.shown`, `-most.shown` | markers: the pid of the mm-ipod with an arrow shown |
