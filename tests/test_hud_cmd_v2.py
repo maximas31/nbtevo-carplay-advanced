@@ -1,0 +1,102 @@
+"""Test channel version 2 (hud.h runCmds): #v2 batches wait for #end, long calls, tx, sleep, msg lines to other FBlocks, answers logged."""
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_hud_init import HARNESS as BASE, ROOT
+
+# every message sent: FBlock, instance, function, OpType, transmission type, data
+PRINT = '''  {
+  unsigned char inst = p[21];
+  unsigned short fkt = p[22] | p[23] << 8;
+  unsigned dn = p[32] | p[33] << 8 | p[34] << 16 | (unsigned)p[35] << 24;
+  unsigned tx = p[4] | p[5] << 8 | p[6] << 16 | (unsigned)p[7] << 24;
+  printf("%02x/%02x %03x op %x tx %u len %u:", p[20], inst, fkt, p[24], tx, dn);
+  for (unsigned i = 0; i < dn && 36 + i < n; i++) printf(" %02x", p[36 + i]);
+  printf("\\n");
+  return;
+  }
+'''
+HARNESS = BASE.replace('''  unsigned char inst = p[21];
+  unsigned short fkt = p[22] | p[23] << 8;''', PRINT + '''  unsigned char inst = p[21];
+  unsigned short fkt = p[22] | p[23] << 8;''', 1)
+HARNESS = HARNESS.replace('static unsigned char m[96];', 'static unsigned char m[600];')
+HARNESS = HARNESS.replace('    if (!strcmp(cmd, "setup")) {', '''    if (!strcmp(cmd, "run")) { runCmds(); printf("RAN\\n"); }
+    else if (!strcmp(cmd, "probeclock")) { g_probeMs = 0; }
+    else if (!strcmp(cmd, "answer")) {
+      unsigned fb = 0, inst = 0, fkt = 0, op = 0; int k = 0;
+      sscanf(rest, "%x %x %x %x %n", &fb, &inst, &fkt, &op, &k);
+      unsigned char d[32]; unsigned n; hex(rest + k, d, &n);
+      inject((unsigned char)fb, (unsigned char)inst, 0x0101, g_self, (unsigned short)fkt, (unsigned char)op, d, n);
+    }
+    else if (!strcmp(cmd, "setup")) {''', 1)
+
+
+class HudCmdV2(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        t = Path(cls.tmp.name)
+        cls.cmd = t / 'hudcmd'
+        (t / 'h.cpp').write_text(HARNESS)
+        cls.exe = t / 'h'
+        subprocess.run(['c++', '-std=c++11', '-DHUD_FAKE_CLOCK', '-DHUD_CMD_FILE="%s"' % cls.cmd, '-DHUD_SWITCHES="%s/"' % t,
+                        '-I', str(ROOT), '-o', str(cls.exe), str(t / 'h.cpp')], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_with(self, batch, cmds=('run',)):
+        if batch is None:
+            self.cmd.unlink(missing_ok=True)
+        else:
+            self.cmd.write_text(batch)
+        r = subprocess.run([str(self.exe)], input=''.join(c + '\n' for c in cmds), capture_output=True, text=True, timeout=30)
+        return r.stdout.splitlines()
+
+    def sent(self, lines):
+        return [l for l in lines if not l.startswith(('#', 'RAN'))]
+
+    def test_plain_batch_runs_at_once(self):
+        out = self.sent(self.run_with('204 000501\n'))
+        self.assertEqual(out, ['82/00 204 op 6 tx 0 len 3: 00 05 01'])
+        self.assertFalse(self.cmd.exists())
+
+    def test_v2_waits_for_its_end_line(self):
+        out = self.sent(self.run_with('#v2\n204 000501\n', ('run', 'run')))
+        self.assertEqual(out, [])
+        self.assertTrue(self.cmd.exists())               # left for a later poll
+        out = self.sent(self.run_with('#v2\n204 000501\n#end\n'))
+        self.assertEqual(out, ['82/00 204 op 6 tx 0 len 3: 00 05 01'])
+        self.assertFalse(self.cmd.exists())
+
+    def test_v2_never_finished_is_dropped(self):
+        lines = self.run_with('#v2\n204 000501\n', ['run'] * 41)
+        self.assertEqual(self.sent(lines), [])
+        self.assertTrue(any('without its #end' in l for l in lines))
+        self.assertFalse(self.cmd.exists())
+
+    def test_long_call_tx_and_terminal(self):
+        data = ''.join('%02x' % (i & 255) for i in range(300))
+        out = self.sent(self.run_with('#v2\ntx 4\n@2\nc05 ' + data + '\nsleep 10\ntx 0\n@0\n204 000501\n#end\n'))
+        self.assertEqual(len(out), 2)
+        self.assertTrue(out[0].startswith('82/02 c05 op 6 tx 4 len 300: 00 01 02'), out[0])
+        self.assertEqual(out[1], '82/00 204 op 6 tx 0 len 3: 00 05 01')
+
+    def test_msg_lines_reach_other_fblocks(self):
+        out = self.sent(self.run_with('#v2\nmsg 52 0 d10 c 00001388020e1e0000\nmsg e0 0 702 1\nmsg e0 0 702 0 0430\n#end\n'))
+        self.assertEqual(out, ['52/00 d10 op c tx 0 len 9: 00 00 13 88 02 0e 1e 00 00',
+                               'e0/00 702 op 1 tx 0 len 0:',
+                               'e0/00 702 op 0 tx 0 len 2: 04 30'])
+
+    def test_answers_from_other_fblocks_logged_after_a_batch(self):
+        lines = self.run_with('#v2\nmsg e0 0 702 1\n#end\n', ('run', 'answer e0 0 702 c 04 30'))
+        self.assertTrue(any('in  e0/00 0101>205e' in l and '702' in l and '04 30' in l for l in lines), lines)
+        lines = self.run_with(None, ('answer e0 0 702 c 04 30',))   # no batch: not logged
+        self.assertFalse(any('e0/00' in l for l in lines), lines)
+
+
+if __name__ == '__main__':
+    unittest.main()

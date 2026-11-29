@@ -459,8 +459,16 @@ void onData(void *, void *is) {
       }
       return;
     }
-    if (fb != kFBlock)
+    if (fb != kFBlock) {
+      // 1.5.1: answers to the test channel's "msg" lines (other FBlocks: NavigationStd 52, KombiInterface E0, ...), only while a batch
+      // is recent (g_probeMs) and only those addressed to us
+      if (dst == g_self && src != g_self && g_probeMs && nowMs() - g_probeMs < 10000) {
+        char h[40];
+        snprintf(h, sizeof h, "in  %02x/%02x %04x>%04x", fb, inst, src, dst);
+        dbgLine(h, fkt, op, p + 32, an, true);
+      }
       return;
+    }
     if (op == kOpResultAck && dst == g_self)
       g_answers++;
     u32 varTag = rd32(p + 4), varVal = rd32(p + 8);
@@ -1780,23 +1788,99 @@ void drawClear() {  // the state the BMW navigation leaves the terminal in at th
 // a line "@2" sends the following calls to HUDTerminal 82/02 ("@0" back to 82/00; no copies to the other terminal here),
 // run once and the file deleted; to try a cluster's layout without rebuilding the plugin. Lines starting with # are skipped. Each
 // batch restarts the 600-line HUD debug log, so its calls and the cluster's answers land in the log (tools/hud_probe.sh).
-const char *const kCmd = "/dev/shmem/carplaymenu-hudcmd";
+// Version 2 (1.5.1, for C05 pictures and other FBlocks; tools/hud_c05.py): a batch whose first line is "#v2" runs only once its last
+// line is "#end" (a large batch copied over SSH is not taken half written; one never finished is dropped after about 20 s). Up to
+// kCmdBytes of text, up to kCmdData data bytes a call, and these lines besides the calls:
+//   sleep <ms>                          wait (at most 5000) before the next line
+//   tx <0|4>                            the DSI transmission type of the following calls (hud_tx's default otherwise)
+//   msg <fb> <inst> <fkt> <op> <hex>    any MOST message to the cluster's device (the owner of 82/00), all hex: e.g.
+//                                       "msg 52 0 d10 c 00001388020e1e0000" (NavigationStd DistArrivTimeToDest status) or
+//                                       "msg e0 0 702 1" (KombiInterface KombiSelection Get); answers to us are logged (onData)
+#ifndef HUD_CMD_FILE
+#define HUD_CMD_FILE "/dev/shmem/carplaymenu-hudcmd"  // the tests point this at a file of their own
+#endif
+const char *const kCmd = HUD_CMD_FILE;
+const u32 kCmdBytes = 65536, kCmdData = 448;
+bool startsWith(const char *s, const char *w) {  // freestanding: no strncmp
+  while (*w)
+    if (*s++ != *w++)
+      return false;
+  return true;
+}
+u32 decNum(const char *q) {  // freestanding: no atoi
+  while (*q == ' ')
+    q++;
+  u32 v = 0;
+  while (*q >= '0' && *q <= '9')
+    v = v * 10 + (u32)(*q++ - '0');
+  return v;
+}
+u32 g_cmdWait;  // polls a "#v2" batch has waited for its "#end"
+u32 hexNum(char *&q) {  // a hex number at q (spaces before it skipped); q moves past it
+  while (*q == ' ' || *q == '\t')
+    q++;
+  u32 v = 0;
+  while (hexv(*q) >= 0)
+    v = v << 4 | (u32)hexv(*q++);
+  return v;
+}
+u32 hexBytes(const char *q, u8 *d, u32 cap) {
+  u32 k = 0;
+  int hi = -1;
+  for (; *q && k < cap; q++) {
+    int v = hexv(*q);
+    if (v < 0)
+      continue;
+    if (hi < 0)
+      hi = v;
+    else {
+      d[k++] = (u8)(hi << 4 | v);
+      hi = -1;
+    }
+  }
+  return k;
+}
 void runCmds() {
   int fd = open(kCmd, 0);
   if (fd < 0)
     return;
-  static char b[8192];
-  long n = read(fd, b, sizeof b - 1);
+  static char b[kCmdBytes];
+  long n = 0;
+  for (;;) {
+    long r = read(fd, b + n, sizeof b - 1 - (u32)n);
+    if (r <= 0)
+      break;
+    n += r;
+    if (n >= (long)sizeof b - 1)
+      break;
+  }
   close(fd);
+  if (n < 0)
+    n = 0;
+  b[n] = 0;
+  if (startsWith(b, "#v2")) {
+    long e = n;
+    while (e > 0 && (b[e - 1] == '\n' || b[e - 1] == '\r' || b[e - 1] == ' '))
+      e--;
+    if (e < 4 || !startsWith(b + e - 4, "#end") || (e > 4 && b[e - 5] != '\n')) {
+      if (++g_cmdWait < 40)
+        return;  // not complete yet: taken on a later poll
+      logf1("CarPlayMenu: HUD: test channel: a #v2 batch without its #end line (%u bytes), dropped", (u32)n);
+      g_cmdWait = 0;
+      unlink(kCmd);
+      return;
+    }
+  }
+  g_cmdWait = 0;
   unlink(kCmd);
   if (n <= 0)
     return;
-  b[n] = 0;
   g_dbg = 0;  // log this batch and the cluster's answers, even after the first 600 lines and without debug_log
   u32 pt = nowMs();
   g_probeMs = pt ? pt : 1;
-  u32 ran = 0;
+  u32 ran = 0, tx = g_drawTx;
   u8 inst = 0;  // "@2": the following calls go to 82/02
+  static u8 d[kCmdData];
   for (char *l = b; *l;) {
     char *e = l;
     while (*e && *e != '\n')
@@ -1807,30 +1891,36 @@ void runCmds() {
       inst = (u8)(l[1] == '2' ? 2 : 0);
       if (!g_hostOf[inst ? 1 : 0])
         logf1("CarPlayMenu: HUD: test channel: no HUDTerminal 82/%02x in the registry, its calls are skipped", inst);
-    } else if (*l && *l != '#') {
-      u32 fkt = 0;
-      char *q = l;
-      while (hexv(*q) >= 0)
-        fkt = fkt << 4 | (u32)hexv(*q++);
-      u8 d[128];
-      u32 k = 0;
-      int hi = -1;
-      for (; *q && k < sizeof d; q++) {
-        int v = hexv(*q);
-        if (v < 0)
-          continue;
-        if (hi < 0)
-          hi = v;
-        else {
-          d[k++] = (u8)(hi << 4 | v);
-          hi = -1;
-        }
+    } else if (startsWith(l, "sleep ")) {
+      u32 ms = decNum(l + 6);
+      usleep((ms > 5000 ? 5000 : ms) * 1000);
+      g_probeMs = nowMs() | 1;
+    } else if (startsWith(l, "tx ")) {
+      tx = decNum(l + 3) == 4 ? 4 : 0;
+    } else if (startsWith(l, "msg ")) {
+      char *q = l + 4;
+      u8 fb = (u8)hexNum(q), mi = (u8)hexNum(q);
+      u16 fkt = (u16)hexNum(q);
+      u8 op = (u8)hexNum(q);
+      u32 k = hexBytes(q, d, sizeof d);
+      u16 host = g_hostOf[0] ? g_hostOf[0] : g_hostOf[1];  // the cluster: the device of 82/00 (or of 82/02)
+      if (host && fkt) {
+        char h[40];
+        snprintf(h, sizeof h, "out %02x/%02x op %x", fb, mi, op);
+        dbgLine(h, fkt, op, d, k);
+        send(host, fb, mi, fkt, op, d, k, tx);
+        usleep(20000);
+        ran++;
       }
+    } else if (*l && *l != '#') {
+      char *q = l;
+      u32 fkt = hexNum(q);
+      u32 k = hexBytes(q, d, sizeof d);
       u16 host = g_hostOf[inst ? 1 : 0];  // exactly the terminal asked for, no copies
       if (fkt && host) {
         noteSent((u16)fkt, d, k);
         dbgLine(inst ? "out 82/02" : "out ", (u16)fkt, kOpStartResultAck, d, k);
-        send(host, kFBlock, inst, (u16)fkt, kOpStartResultAck, d, k);
+        send(host, kFBlock, inst, (u16)fkt, kOpStartResultAck, d, k, tx);
         usleep(20000);
         ran++;
       }
