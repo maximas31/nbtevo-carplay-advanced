@@ -146,6 +146,15 @@ volatile u16 g_w1f, g_h1f;
 // picture calls (AddPolygon, RemoveAll, SwitchVisibility: only ever on the picture buffers) on the terminal drawn on (refusedSwitch)
 volatile int g_layoutGuess;
 volatile u32 g_picTaken, g_picRefused;
+// Transmission type (issue #46): the drawing calls go with type 4, the BMW navigation's, which the head unit's MOST library bundles into
+// packetizer batches (MOST High on the packet channel: a whole picture at once, long polygons too). The MINI digital cluster (F56, no HUD)
+// takes drawing calls only so: its MOST wrapper answers every one sent with type 0 with ErrorAck 0x41 (function not available).
+// txSwitch changes to the other type once when the picture calls are refused so or none is answered within 8 s. g_picNA: picture calls
+// refused with 0x41; g_picFirstMs: the first picture call since the last change; g_txSet: hud_tx was given (no change then)
+volatile u32 g_picNA;
+volatile u32 g_picFirstMs;
+bool g_txSet, g_txChanged;
+const u32 kTxSilentMs = 8000;
 // the picture buffer's size (measureBox): the handle asked, its answer (w, h) and the answers / refusals counted
 volatile u16 g_askH, g_askW, g_askHt;
 volatile int g_askOk, g_askErr;
@@ -487,8 +496,12 @@ void onData(void *, void *is) {
     if (dst == g_self && src != g_self && inst == g_inst && (fkt == 0x21D || fkt == 0x220 || fkt == 0x20E)) {
       if (op == kOpResultAck)
         g_picTaken++;
-      else if (op == 0xF || op == 9)
+      else if (op == 0xF || op == 9) {
         g_picRefused++;
+        u32 en = rd32(p + 28);
+        if (en >= 3 && 32 + en <= len && p[34] == 0x41)  // ErrorAck: sender handle u16, error code 0x41 (function not available)
+          g_picNA++;
+      }
     }
     dbgMsg(src == g_self ? "echo" : dst == g_self ? "in  " : "seen", src, dst, fkt, op, p, len);
     bool normal = varTag == 2 && !(varVal >= 4 && varVal <= 9);  // not the send status of a message of ours
@@ -615,6 +628,7 @@ u32 g_nHide;
 // made the comma a space ("1 5 km", car-reported on an F31). The distance's comma goes as a point ("1.5"), as the plugin's own
 // metres fallback writes it; with hud_comma it goes as it is. Commas in the street stay spaces.
 bool g_comma;
+u32 g_drawTx;  // the drawing calls' DSI transmission type (4, or 0: hud_tx and txSwitch; set by chooseBox)
 // hud_colour_day: the effect colour while the HMI's CarPlay night mode says day (g_night 0). The F54's palette differs by day: its
 // colour 5, orange at night, is green by day (car-reported 2026-11-18); which index is orange by day is not measured yet
 // (hud_probe.sh colours in daylight). Without the file the effect colour is the same day and night.
@@ -899,6 +913,12 @@ void chooseBox() {
       g_hide[g_nHide++] = (u16)hv[i];
   if (g_nHide)
     logf1("CarPlayMenu: HUD: hud_hide: %u handle(s) made invisible on every picture", g_nHide);
+  u32 tx = 0;
+  g_txSet = readSwitch("hud_tx", &tx, 0);
+  g_drawTx = !g_txSet || tx == 4 ? 4 : 0;
+  if (g_txSet && g_log)
+    g_log(g_drawTx ? "CarPlayMenu: HUD: drawing calls with transmission type 4 (switch hud_tx)"
+                   : "CarPlayMenu: HUD: drawing calls with transmission type 0 (switch hud_tx)");
   g_comma = readSwitch("hud_comma", 0, 0);
   if (g_comma && g_log)
     g_log("CarPlayMenu: HUD: the distance's decimal comma sent as it is (switch hud_comma)");
@@ -934,15 +954,16 @@ const u8 kFill = 4;  // the BMW navigation's colour on 6WA, F54 and 6WB alike (J
 bool g_6wb;
 
 // a MOST message through DSYSMOSTServer: destination, FBlock, instance, function, OpType, data; tx: the transmission type (0; the
-// BMW navigation's HUDTerminal calls use 4, as nbt-android-auto saw on a 6WB, where 0 works too)
-bool send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *d, u32 n, u32 tx = 0) {
+// BMW navigation's HUDTerminal calls use 4, as nbt-android-auto saw on a 6WB, where 0 works too); txc: the TXControl value (0;
+// 0x100 = the packetizer flush, see flushBatch)
+bool send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *d, u32 n, u32 tx = 0, u32 txc = 0) {
   if (!g_registered || !dst)
     return false;
   Buf p;
   p.u32_(g_client);
   p.u32_(tx);
   p.u32_(1);
-  p.u32_(0);  // transmission, TXControl variant, value
+  p.u32_(txc);  // transmission, TXControl variant, value
   p.u16_(dst);
   p.u16_(g_self);
   p.u8_(fb);
@@ -1065,12 +1086,33 @@ u16 mirrorHost() {
 }
 // Every drawing call goes to the terminal drawn on and, while g_mirror, to the other one with its handles: all of them start with a
 // handle, SwitchVisibility (20E) with two. Not the size question (C04): its answer steers this terminal only. primary: only here.
-bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = 0) {
+// hud_tx (issue #41): the DSI transmission type of the drawing calls. 0 (the default) as before; 4 as the BMW navigation's own calls (a MINI
+// F56 with a 6WB-only cluster drew only with 4). tx = kTxSwitch: take the switch; an explicit 0 or 4 (the size questions) stays.
+const u32 kTxSwitch = ~0u;
+// The packetizer flush (head unit library libimp_sys_most_base_nbt, CHBFunctionBase::sendPacketizerFlush): a message of the function
+// with the same transmission type (4), the TXControl value 0x100, OpType 0xC and no data. The head unit's `most` passes it on like a
+// call; the MOST processor (J5), which collects the type-4 calls into the packetizer's batches, takes it as "send now" (IDEmu reading of
+// `most`: it does not batch itself; the effect on the J5 is not measured). g_flushFkt[slot]: the last type-4 function sent to that
+// terminal since the last flush (0: none), flushed at the start of the worker's next pass, right after a picture's calls.
+const u32 kTxcFlush = 0x100;
+const u8 kOpStatus = 0xC;
+volatile u16 g_flushFkt[2];
+bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = kTxSwitch) {
   if (!g_registered || !g_host)
     return false;
+  if (tx == kTxSwitch)
+    tx = g_drawTx;
+  if (!g_picFirstMs && (fkt == 0x21D || fkt == 0x220 || fkt == 0x20E))
+    g_picFirstMs = nowMs() ? nowMs() : 1;
   dbgOut(fkt, d, n);
   noteSent(fkt, d, n);
   bool ok = send(g_host, kFBlock, g_inst, fkt, kOpStartResultAck, d, n, tx);
+  int fs = slotOf(g_inst);
+  if (tx == 4 && fs >= 0) {
+    g_flushFkt[fs] = fkt;
+    if (!primary && fkt != 0xC04 && mirrorHost())
+      g_flushFkt[1 - fs] = fkt;
+  }
   u16 mh = primary || fkt == 0xC04 ? 0 : mirrorHost();
   if (mh && n >= 2 && n <= 300) {
     static u8 m[300];
@@ -1088,9 +1130,9 @@ bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = 0) {
       box2Points(m, n);
     noteSent(fkt, m, n);
     usleep(5000);
-    send(mh, kFBlock, instOf(1 - slotOf(g_inst)), fkt, kOpStartResultAck, m, n);
+    send(mh, kFBlock, instOf(1 - slotOf(g_inst)), fkt, kOpStartResultAck, m, n, tx);
   }
-  usleep(20000);  // like the navigation: one call at a time, no bursts
+  usleep(tx == 4 ? 1000 : 20000);  // type 0: like the navigation, one call at a time; type 4: a picture's calls together (flushBatch)
   return ok;
 }
 // 1.3.9: the size question for the copies' picture buffer on the other terminal (both forms, transmission 0 and 4, as askSizes)
@@ -2154,10 +2196,29 @@ bool layoutRetry(u32 now) {
   askSizes();
   return false;
 }
+// The picture calls refused as "function not available" (0x41), or none answered within kTxSilentMs, and none taken: the drawing calls
+// change to the other transmission type (4 -> 0; 0 -> 4 when hud_tx is absent and type 0 was set some other way), once, unless hud_tx
+// gives one. Other refusals are the layout's (refusedSwitch).
+bool txSwitch() {
+  if (g_txSet || g_txChanged || g_picTaken || !g_picFirstMs)
+    return false;
+  bool na = g_picNA >= 3, silent = !g_picRefused && nowMs() - g_picFirstMs >= kTxSilentMs;
+  if (!na && !silent)
+    return false;
+  g_drawTx = g_drawTx == 4 ? 0 : 4;
+  g_txChanged = true;
+  if (na)
+    logf1("CarPlayMenu: HUD: the cluster refused %u picture calls as not available: transmission type %u", g_picNA, g_drawTx);
+  else
+    logf1("CarPlayMenu: HUD: no answer to the picture calls within %u ms: transmission type %u", kTxSilentMs, g_drawTx);
+  g_picRefused = g_picTaken = g_picNA = 0;
+  g_picFirstMs = 0;
+  return true;
+}
 // The 6WA profile guessed and the cluster refusing the picture calls on its handles while taking none: they are no instances
 // there, so it is taken for a 6WB (1.3.2; a BMW 6WB that answered no size stayed dark with the 6WA handles, 2026-11-15). Once.
 bool refusedSwitch() {
-  if (!g_layoutGuess || g_6wb || g_mapKnown || g_picTaken || g_picRefused < 3)
+  if (!g_layoutGuess || g_6wb || g_mapKnown || g_picTaken || g_picRefused < 3 || g_picNA == g_picRefused)
     return false;
   g_layoutGuess = 0;
   logf1("CarPlayMenu: HUD: the cluster refused %u picture calls on the 6WA handles and took none: the 6WB layout", g_picRefused);
@@ -2244,6 +2305,19 @@ void initTerminal() {
 }
 
 // a new picture at the next step (the layout changed under it)
+// the packetizer flush for each terminal that got type-4 calls since the last one (see kTxcFlush); true when one went out
+bool flushBatch() {
+  bool any = false;
+  for (int sl = 0; sl < 2; sl++) {
+    u16 f = g_flushFkt[sl], h = g_hostOf[sl];
+    if (!f)
+      continue;
+    g_flushFkt[sl] = 0;
+    if (h && send(h, kFBlock, instOf(sl), f, kOpStatus, 0, 0, 4, kTxcFlush))
+      any = true;
+  }
+  return any;
+}
 void redrawSoon() {
   g_shown = false;
   g_fresh = true;
@@ -2294,6 +2368,7 @@ void *worker(void *) {
   if (kombi && g_log)
     g_log("CarPlayMenu: HUD: cluster 'kombi': the directions go to the KOMBI from librghook-kombi.so, nothing drawn on MOST");
   for (;;) {
+    flushBatch();  // the previous pass's type-4 calls go now (kTxcFlush)
     // without a route every 1 s (the file only exists in a session with guidance); 300 ms while an effect runs (the blink's 600 ms phase)
     usleep(g_noFile && !g_shown ? 1000000 : g_shown && (g_fillOn || g_blinkOn) ? 300000 : 500000);
     if (!g_registered || !g_host) {  // said once (1.3.2): nothing can be drawn before both
@@ -2320,7 +2395,7 @@ void *worker(void *) {
       g_mirrorAsked = true;
       askMirrorSize();
     }
-    if (layoutRetry(nowMs()) || refusedSwitch())
+    if (layoutRetry(nowMs()) || txSwitch() || refusedSwitch())
       redrawSoon();
     if (g_textRedo) {  // a wide text refused (1.3.9): the texts again in the next coding
       g_textRedo = 0;

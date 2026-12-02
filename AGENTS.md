@@ -616,6 +616,23 @@ double buffers. The HUD shows what the cluster's guidance shows. `hud.h` does th
     A SetText with Hangul refused within 3 s sets `g_roman` and redraws with Hangul romanized (`romanSyllable`, Revised Romanization
     by syllable, words capitalised); `hud_text_enc` `roman` sets it from the start. Issue #27's HmiMain3D `233ac909…` is a second
     1903 Build 41 variant (not `027cf939…`).
+  - **Transmission type** (issues #41 and #46): the drawing calls go with DSI transmission type 4, the type the BMW navigation's own
+    HUDTerminal calls use: the head unit's MOST library bundles them into packetizer batches (function 0x300, MOST High on the packet
+    channel), so a picture goes at once and long polygons pass. The MINI digital cluster (F56 without HUD) takes drawing calls only so:
+    with type 0 its MOST wrapper answers every one with ErrorAck 0x41 (function not available); a MINI F56 drew only with 4 (issue #41,
+    niz93's fork). In the HMIEmu emulation of that cluster (graphics unit 6690, version 008) the batches drew filled polygons of 36 and 40
+    points, which the control channel (at most 50 bytes a batch, 10 points) cannot carry; the emulated BMW 6WB and MINI F54 take the
+    batches too. Up to 1.5.0 the default was 0, which the 6WA, F54 and 6WB HUDs drew with in cars; type 4 on them is checked in the
+    emulation only. `txSwitch` changes to the other type once when three picture calls are refused as not available (0x41), or none is
+    answered within 8 s, and none taken; other refusals stay the layout's (`refusedSwitch`). The switch file `hud_tx` (`0` or `4`)
+    fixes the type (no change then). The size questions keep asking with both types.
+  - **Batches go at once** (type 4): a picture's calls go 1 ms apart (type 0: 20 ms, one at a time), and at the start of the worker's
+    next pass `flushBatch` sends the packetizer flush to each terminal that got type-4 calls: the head unit library's own form
+    (`CHBFunctionBase::sendPacketizerFlush`: the last function, type 4, TXControl value 0x100, OpType 0xC, no data). The head unit's
+    `most` does not batch (IDEmu, reading of `most` 006_006_006: its packetizer only opens the connection to the target and holds the
+    calls until it is up, then passes each one on, the flush too); the batches and their timing are made on the MOST processor (J5),
+    so what the flush saves is measured in the car only. JayJay3071/nbt-android-auto draws on a 6WB with type 4, 15 ms apart, no flush;
+    NBT-AAD (Supra-iDrive6-Android-Auto) uses type 0.
   - **Texts** (`textChar`): the distance's decimal comma goes as a point ("1,5 km" showed "1 5 km" on an F31, issue #12; `hud_comma`
     keeps it); typographic spaces / dashes / quotes become plain ones and invisible format characters (soft hyphen, zero width,
     direction marks, BOM) are left out: Yandex Navi's street names stopped showing (2026-11-18, MINI) while Apple's and Google's did,
@@ -1080,7 +1097,7 @@ built and checked against the package's layouts only, **untested in a car** (nor
 | `/var/opt/hmi/data/rw/carplaymenu/` | switches; the generated `Spec_State_Merged.pbw` (MINI) or `Spec_State_Merged-common.pbw` (BMW), `carplay.ini`, `carplay-conn.ini`; the wrappers `mm-ipod` and `Connectivity`; `bin/` copies of the originals; `cluster`; `boot_pending`, `boot_strikes`, `safe_mode`; `menu_v2` |
 | switch files | `fullscreen`, `remap_knob`, `remap_touchpad`, `tap_click`, `two_finger`, `touchpad_mm`, `knob_zoom`, `hud_guidance`, `hud_fill`, `hud_blink`, `hud_colour`, `hud_debug`, `hud_car` |
 | kept by the plugin / installer | `hud_handles`, `hud_handles_2` (the navigation's set-up), `hud_texts_seen` (its text fields, 1.5.0), `idrive6` (the HUD-only install on iDrive 6, 1.5.0), `carplay-conn.ours` (the HUD-only menu wrote `carplay-conn.ini`, 1.5.0), `cluster` |
-| test switches | `fullscreen_ini`, `no_pinch`, `knob_nudge`, `knob_repeat`, `no_knob_repeat`, `zoom_reverse`, `touchpad_tilts`, `media_gestures`, `touch_log`, `ctl_log`, `hud_box_6wa`, `hud_box`, `hud_comma`, `hud_inst`, `hud_text`, `hud_text_enc`, `hud_text_handles`, `hud_box_2`, `hud_street`, `hud_car`, `hud_mono`, `hud_convex`, `hud_profile`, `hud_colours`, `keep_start_marker`, `screen_size`, `zoom_at`, `kombi_road_max`, `kombi_road_ruler` |
+| test switches | `fullscreen_ini`, `no_pinch`, `knob_nudge`, `knob_repeat`, `no_knob_repeat`, `zoom_reverse`, `touchpad_tilts`, `media_gestures`, `touch_log`, `ctl_log`, `hud_box_6wa`, `hud_box`, `hud_comma`, `hud_tx`, `hud_inst`, `hud_text`, `hud_text_enc`, `hud_text_handles`, `hud_box_2`, `hud_street`, `hud_car`, `hud_mono`, `hud_convex`, `hud_profile`, `hud_colours`, `keep_start_marker`, `screen_size`, `zoom_at`, `kombi_road_max`, `kombi_road_ruler` |
 | `/dev/shmem/carplaymenu-knob`, `-pad` | plugin -> libcppinch: directions, both touchpad fingers |
 | `/dev/shmem/carplaymenu-hudcmd` | the HUDTerminal test channel |
 | `/dev/shmem/carplaymenu-kombi.shown`, `-most.shown` | markers: the pid of the mm-ipod with an arrow shown |
@@ -1108,7 +1125,7 @@ as an argument (macOS's sh brace-expands it inside `-c`).
 | `test_hud_handles.py` | `hudhandles.h`: the F54's own set-up gives 1..6 and bar 0x16, another numbering its own, frames 11-13, the kept file's text |
 | `test_hud_issue46.py` | issue #46: no filled polygon goes out with a point on the line of its neighbours (every maneuver, angles, sides, lanes; MINI, 6WB and 6WA layouts); `dropStraight` keeps the corners |
 | `test_hud_init.py` | `hud.h` built for the Mac with the DSI stream stubbed: handles learnt per terminal and drawn on, copies to 82/02 with its handles, the bar hidden, `hud_hide` and C04 on one terminal only, the box fitted to `ImageGetSize` answers, the comma and typographic characters in texts, day / night and `hud_colour_day` |
-| `test_hud_6wb_path.py` | 1.3.2 on a fake 6WB cluster: the size question with transmission 4 finds it; unanswered = a guess asked again; refused 6WA handles switch to 6WB; the plane shown with SetVisibility; a burst of 4 picture calls in 3 s is the BMW navigation, single calls now and then never are; our own calls coming back with 0x2000 are recognised over more than 32 calls |
+| `test_hud_6wb_path.py` | 1.3.2 on a fake 6WB cluster: the size question with transmission 4 finds it; type 4 by default, 0 once when refused as not available or unanswered for 8 s, the flush after type-4 calls (once, not for type-0 pictures), a type-0 MINI digital cluster gets 4 (issue #46), `hud_tx` kept; unanswered = a guess asked again; refused 6WA handles switch to 6WB; the plane shown with SetVisibility; a burst of 4 picture calls in 3 s is the BMW navigation, single calls now and then never are; our own calls coming back with 0x2000 are recognised over more than 32 calls |
 | `test_hud_brand_6wb.py` | on `test_hud_init.py`'s harness, what 1.2.11 / 1.2.12 added: the picture box by `HMI_BRAND` (02 MINI, others the 6WA box, unset or odd values the layout), `hud_text_handles` on a 6WB (6WA handles ignored, its own taken; the F25 set still taken on a 6WA), the 6WB picture through `toWide` |
 | `test_rghook_lanes.py` | `rghook.c` lane decoding into the routeguidance file; lane sets and maneuvers kept by index on a long route, the store full |
 | `test_rghook_link.py` | `rghook.c`'s `read()` / `write()` on a socket pair: the driver gets the stream in order with every route-guidance packet replaced, for reads down to 9 bytes and chunks down to 1; one longer than the hold buffer goes on as it is; packets written in pieces (header alone, header cut, 1-byte writes) and short transport writes leave renumbered and whole |

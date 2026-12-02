@@ -35,6 +35,7 @@ static unsigned g_id;
 static int g_model;   // 0 silent; 1 a 6WB answering sizes only with transmission 4 in its [h][01] form; 2 the same with 0;
                       // 3 (1.3.8) a BMW F10 6WB: answers the [h] form for 0x1F (221 x 158) and for 5 (126 x 126) too
 static int g_refuse;  // the cluster refuses AddPolygon / RemoveAll / SwitchVisibility on handles below 0x17
+static int g_notAvail;  // issue #46: picture calls refused as not available (41) when sent with transmission 0 (1: the MINI digital cluster) or 4 (2)
 static int g_refuseText;  // 1.3.9: the cluster refuses SetText in coding 00 (bit 1) / 02 (bit 2)
 static unsigned g_hud2W, g_hud2H;  // 1.3.9: 82/02 answers ImageGetSize for 0x1F with this size ([h] form), 0: no answer
 static void inject(unsigned char fb, unsigned char inst, unsigned short src, unsigned short dst, unsigned short fkt, unsigned char op,
@@ -63,6 +64,8 @@ static void sWrite(void *, const void *pv, unsigned n) {
   unsigned short fkt = p[22] | p[23] << 8;
   unsigned dn = p[32] | p[33] << 8 | p[34] << 16 | (unsigned)p[35] << 24;
   const unsigned char *d = p + 36;
+  unsigned txc = p[12] | p[13] << 8 | p[14] << 16 | (unsigned)p[15] << 24;
+  if (txc) { printf("FLUSH %u %02x %03x op %x txc %x n %u\n", tx, inst, fkt, p[24], txc, dn); return; }   // the packetizer flush
   printf("%u %02x %03x", tx, inst, fkt);
   for (unsigned i = 0; i < dn && 36 + i < n; i++) printf(" %02x", d[i]);
   printf("\n");
@@ -95,7 +98,12 @@ static void sWrite(void *, const void *pv, unsigned n) {
     inject(0x82, inst, g_host, g_self, fkt, 0xF, e, 2);
   }
   if (fkt == 0x21D || fkt == 0x220 || fkt == 0x20E) {
-    if (g_refuse && h < 0x17) {
+    if (g_notAvail && tx == (g_notAvail == 2 ? 4u : 0u)) {
+      const unsigned char e[3] = { 0, 1, 0x41 };
+      inject(0x82, inst, g_host, g_self, fkt, 0xF, e, 3);
+    } else if (g_notAvail)
+      inject(0x82, inst, g_host, g_self, fkt, 0xD, d, dn < 8 ? dn : 8);
+    else if (g_refuse && h < 0x17) {
       const unsigned char e[2] = { 6, 1 };
       inject(0x82, inst, g_host, g_self, fkt, 0xF, e, 2);
     } else if (g_model)
@@ -123,6 +131,7 @@ int main() {
     if (!strcmp(cmd, "clock")) g_fakeMs = (unsigned)strtoul(line + 6, 0, 10);
     else if (!strcmp(cmd, "model")) g_model = (int)a;
     else if (!strcmp(cmd, "refuse")) g_refuse = (int)a;
+    else if (!strcmp(cmd, "notavail")) g_notAvail = (int)a;
     else if (!strcmp(cmd, "two")) g_hostOf[1] = 0x0102;          // 82/02 in the registry too (BMW F10: both on the cluster)
     else if (!strcmp(cmd, "refusetext")) g_refuseText = (int)a;
     else if (!strcmp(cmd, "street")) { setText(hStreet, line + 7); printf("REDO %d STEP %d\n", g_textRedo, g_encStep); g_textRedo = 0; }
@@ -138,6 +147,9 @@ int main() {
     else if (!strcmp(cmd, "detect")) { detectLayout(); layoutLine(); }
     else if (!strcmp(cmd, "retry")) { printf("SWITCHED %d\n", layoutRetry(nowMs())); layoutLine(); }
     else if (!strcmp(cmd, "refused")) { printf("SWITCHED %d\n", refusedSwitch()); layoutLine(); }
+    else if (!strcmp(cmd, "flush")) printf("FLUSHED %d\n", flushBatch());
+    else if (!strcmp(cmd, "txswitch")) { printf("TXSWITCHED %d TX %u\n", txSwitch(), g_drawTx); }
+    else if (!strcmp(cmd, "both")) { bool t = txSwitch(); printf("TXSWITCHED %d TX %u SWITCHED %d\n", t, g_drawTx, refusedSwitch()); layoutLine(); }
     else if (!strcmp(cmd, "draw")) {
       static Guide g; memset(&g, 0, sizeof g); g.active = true; g.type = 3; g.nl = 3;
       for (unsigned i = 0; i < 3; i++) { g.lanes[i].status = i == 1 ? 2 : 0; g.lanes[i].hl = 1000; g.lanes[i].na = 1; g.lanes[i].ang[0] = 0; }
@@ -218,6 +230,66 @@ class Hud6wbPath(unittest.TestCase):
         after = {d[:2] for _, _, f, d in self.calls(out[cut:]) if f == 0x21D}
         self.assertEqual(before, {bytes([0, 5])})                                          # the 6WA picture buffer
         self.assertEqual(after, {bytes([0, 0x1f])})                                        # then the 6WB plane
+
+    def test_transmission_4_by_default_draws_on_the_mini_digital(self):
+        # issue #46: type 4 by default (the head unit's packetizer batches the calls); the MINI digital cluster takes it: no change
+        out = self.run_h('switches', 'model 0', 'notavail 1', 'detect', 'draw', 'both')
+        self.assertEqual(self.line(out, 'TXSWITCHED'), ['TXSWITCHED 0 TX 4 SWITCHED 0'])
+        self.assertEqual({tx for tx, _, f, _ in self.calls(out) if f in (0x21D, 0x220, 0x20E, 0x210)}, {4})
+
+    def test_type_0_refused_as_not_available_goes_to_4(self):
+        # type 0 (as up to 1.5.0, without the switch files read) on the MINI digital cluster: type 4 from then on, the layout kept
+        out = self.run_h('model 0', 'notavail 1', 'detect', 'draw', 'both', 'draw', 'both')
+        self.assertEqual(self.line(out, 'TXSWITCHED'), ['TXSWITCHED 1 TX 4 SWITCHED 0', 'TXSWITCHED 0 TX 4 SWITCHED 0'])
+        self.assertTrue(self.line(out, 'LAYOUT')[-1].startswith('LAYOUT 6wa GUESS 1 HANDLES 1 2 3 4 5 6'))
+        cut = [i for i, l in enumerate(out) if l.startswith('TXSWITCHED')][0]
+        pic = (0x21D, 0x220, 0x20E)
+        self.assertEqual({tx for tx, _, f, _ in self.calls(out[:cut]) if f in pic}, {0})
+        self.assertEqual({tx for tx, _, f, _ in self.calls(out[cut:]) if f in pic}, {4})
+        self.assertEqual({tx for tx, _, f, _ in self.calls(out[cut:]) if f == 0x210}, {4})       # the texts too
+
+    def test_type_4_refused_as_not_available_falls_back_to_0_once(self):
+        out = self.run_h('switches', 'model 0', 'notavail 2', 'detect', 'draw', 'both', 'notavail 1', 'draw', 'both')
+        self.assertEqual(self.line(out, 'TXSWITCHED'), ['TXSWITCHED 1 TX 0 SWITCHED 0', 'TXSWITCHED 0 TX 0 SWITCHED 0'])
+        cut = [i for i, l in enumerate(out) if l.startswith('TXSWITCHED')][0]
+        self.assertEqual({tx for tx, _, f, _ in self.calls(out[cut:]) if f == 0x21D}, {0})
+
+    def test_type_4_unanswered_falls_back_to_0_after_8_s(self):
+        out = self.run_h('switches', 'model 0', 'detect', 'clock 1000', 'draw', 'clock 8000', 'txswitch', 'clock 9100', 'txswitch',
+                         'clock 30000', 'txswitch')
+        self.assertEqual(self.line(out, 'TXSWITCHED'), ['TXSWITCHED 0 TX 4', 'TXSWITCHED 1 TX 0', 'TXSWITCHED 0 TX 0'])
+
+    def test_type_4_answered_stays(self):
+        out = self.run_h('switches', 'model 1', 'detect', 'clock 1000', 'draw', 'clock 20000', 'txswitch')
+        self.assertEqual(self.line(out, 'TXSWITCHED'), ['TXSWITCHED 0 TX 4'])
+
+    def test_other_refusals_do_not_change_the_transmission(self):
+        out = self.run_h('model 0', 'refuse 1', 'detect', 'draw', 'both')
+        self.assertEqual(self.line(out, 'TXSWITCHED'), ['TXSWITCHED 0 TX 0 SWITCHED 1'])        # the 6WA handles refused: the 6WB layout, as before
+
+    def test_type_4_picture_is_flushed_once(self):
+        # the packetizer flush after a picture's type-4 calls: the library's own form (type 4, TXControl 0x100, OpType C, no data), once
+        out = self.run_h('switches', 'model 1', 'detect', 'draw', 'flush', 'flush')
+        last = [f for tx, _, f, _ in self.calls(out) if tx == 4 and f != 0xC04][-1]
+        self.assertEqual(self.line(out, 'FLUSH '), ['FLUSH 4 00 %03x op c txc 100 n 0' % last])
+        self.assertEqual(self.line(out, 'FLUSHED'), ['FLUSHED 1', 'FLUSHED 0'])
+
+    def test_type_0_pictures_are_not_flushed(self):
+        # the size questions also go with type 4 and are flushed (their answers do not wait for the batch); type-0 pictures are not
+        out = self.run_h('model 1', 'detect', 'flush', 'draw', 'flush')
+        self.assertEqual(self.line(out, 'FLUSH '), ['FLUSH 4 00 c04 op c txc 100 n 0'])
+        self.assertEqual(self.line(out, 'FLUSHED'), ['FLUSHED 1', 'FLUSHED 0'])
+
+    def test_switch_hud_tx_is_kept(self):
+        d = Path(self.tmp.name)
+        for v, tx in (('0', 0), ('4', 4)):
+            (d / 'hud_tx').write_text(v + '\n')
+            try:
+                out = self.run_h('switches', 'model 0', 'notavail 1', 'detect', 'draw', 'txswitch')
+            finally:
+                (d / 'hud_tx').unlink()
+            self.assertEqual(self.line(out, 'TXSWITCHED'), ['TXSWITCHED 0 TX %d' % tx])
+            self.assertEqual({t for t, _, f, _ in self.calls(out) if f == 0x21D}, {tx})
 
     def test_answered_6wa_is_not_switched(self):
         out = self.run_h('model 0', 'refuse 0', 'detect', 'draw', 'refused')
