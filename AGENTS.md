@@ -633,6 +633,16 @@ double buffers. The HUD shows what the cluster's guidance shows. `hud.h` does th
     calls until it is up, then passes each one on, the flush too); the batches and their timing are made on the MOST processor (J5),
     so what the flush saves is measured in the car only. JayJay3071/nbt-android-auto draws on a 6WB with type 4, 15 ms apart, no flush;
     NBT-AAD (Supra-iDrive6-Android-Auto) uses type 0.
+  - **Our own batch** (`hud_tx` `1`, test switch, untested in a car): the plugin builds the packetizer's batch itself and sends it as one
+    asynchronous message (transmission type 1, MOST High) to the terminal's function 0x300, OpType 0 (Set): `length of the records
+    u16`, then records `FktID << 4 | OpType u16, length u16, data` (OpType 6), at most 1000 bytes of records a batch (the MINI digital
+    cluster's parser), a record at most 400 bytes (longer calls go alone with type 1); `flushBatch` sends it at the start of the
+    worker's next pass, a full batch goes at once. The cluster's answer, a batch of ResultAcks (function 0x300), is counted like
+    single answers. In the HMIEmu emulation the BMW 6WB, the MINI F54 and the MINI digital cluster take such batches on the
+    packetizer connection 82.<inst>.300.0 and draw them (the digital one only one batch a connection: the sender ends it with EndTx
+    after each); whether the head unit's `most` names the type-1 connection so and ends it, and how it shares 82.00.300.0 with the J5's
+    own packetizer (the BMW navigation's calls), is not known. JayJay's nbt-android-auto sends C05 bitmaps of up to 11 KB with type 1
+    on a 6WB in a car. `Buf` holds 1100 bytes for it (512 before).
   - **Texts** (`textChar`): the distance's decimal comma goes as a point ("1,5 km" showed "1 5 km" on an F31, issue #12; `hud_comma`
     keeps it); typographic spaces / dashes / quotes become plain ones and invisible format characters (soft hyphen, zero width,
     direction marks, BOM) are left out: Yandex Navi's street names stopped showing (2026-11-18, MINI) while Apple's and Google's did,

@@ -97,6 +97,16 @@ static void sWrite(void *, const void *pv, unsigned n) {
     const unsigned char e[2] = { 6, 1 };
     inject(0x82, inst, g_host, g_self, fkt, 0xF, e, 2);
   }
+  if (fkt == 0x300 && dn >= 2 && g_model) {   // hud_tx 1: a batch of ours, answered with a batch of ResultAcks (op D), as the packetizer's
+    static unsigned char a[1100]; unsigned an = 2;
+    for (unsigned i = 2; i + 4 <= dn;) {
+      unsigned rn = d[i + 2] << 8 | d[i + 3]; if (i + 4 + rn > dn) break;
+      a[an] = d[i]; a[an + 1] = (unsigned char)((d[i + 1] & 0xF0) | 0xD); a[an + 2] = 0; a[an + 3] = (unsigned char)(rn < 8 ? rn : 8);
+      memcpy(a + an + 4, d + i + 4, rn < 8 ? rn : 8); an += 4 + (rn < 8 ? rn : 8); i += 4 + rn;
+    }
+    a[0] = (unsigned char)((an - 2) >> 8); a[1] = (unsigned char)(an - 2);
+    inject(0x82, inst, g_host, g_self, 0x300, 0xC, a, an);
+  }
   if (fkt == 0x21D || fkt == 0x220 || fkt == 0x20E) {
     if (g_notAvail && tx == (g_notAvail == 2 ? 4u : 0u)) {
       const unsigned char e[3] = { 0, 1, 0x41 };
@@ -279,6 +289,43 @@ class Hud6wbPath(unittest.TestCase):
         out = self.run_h('model 1', 'detect', 'flush', 'draw', 'flush')
         self.assertEqual(self.line(out, 'FLUSH '), ['FLUSH 4 00 c04 op c txc 100 n 0'])
         self.assertEqual(self.line(out, 'FLUSHED'), ['FLUSHED 1', 'FLUSHED 0'])
+
+    @staticmethod
+    def records(blob):
+        n = blob[0] << 8 | blob[1]; out = []; i = 2
+        while i + 4 <= 2 + n:
+            k = blob[i + 2] << 8 | blob[i + 3]
+            out.append((blob[i] << 4 | blob[i + 1] >> 4, blob[i + 1] & 15, blob[i + 4:i + 4 + k])); i += 4 + k
+        return out
+
+    def test_switch_hud_tx_1_sends_the_picture_as_our_own_batch(self):
+        d = Path(self.tmp.name)
+        (d / 'hud_tx').write_text('1\n')
+        try:
+            out = self.run_h('switches', 'model 1', 'detect', 'draw', 'flush', 'both')
+        finally:
+            (d / 'hud_tx').unlink()
+        batches = [(tx, f, b) for tx, _, f, b in self.calls(out) if f != 0xC04]
+        self.assertEqual({(tx, f) for tx, f, _ in batches}, {(1, 0x300)})                        # no single call: batches, type 1, function 300
+        self.assertEqual(self.line(out, 'FLUSHED'), ['FLUSHED 1'])                               # the rest goes with the flush
+        recs = [r for _, _, b in batches for r in self.records(b)]
+        self.assertEqual({op for _, op, _ in recs}, {6})
+        self.assertIn(0x21D, [f for f, _, _ in recs])
+        self.assertTrue(all(len(b) <= 1002 for _, _, b in batches))
+        self.assertEqual(self.line(out, 'TXSWITCHED'), ['TXSWITCHED 0 TX 1 SWITCHED 0'])        # the batch's answers count: no change
+
+    def test_hud_tx_1_splits_long_pictures_into_batches_of_1000_bytes(self):
+        d = Path(self.tmp.name)
+        (d / 'hud_tx').write_text('1\n')
+        try:
+            out = self.run_h('switches', 'model 1', 'detect', 'draw', 'draw', 'draw', 'draw', 'draw', 'draw', 'flush')
+        finally:
+            (d / 'hud_tx').unlink()
+        bs = [b for tx, _, f, b in self.calls(out) if f == 0x300]
+        self.assertGreaterEqual(len(bs), 2)
+        for b in bs:
+            self.assertLessEqual(b[0] << 8 | b[1], 1000)
+            self.assertEqual(sum(4 + len(x) for _, _, x in self.records(b)), b[0] << 8 | b[1])
 
     def test_switch_hud_tx_is_kept(self):
         d = Path(self.tmp.name)

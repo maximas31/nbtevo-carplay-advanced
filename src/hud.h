@@ -196,7 +196,7 @@ void logf1(const char *fmt, u32 a, u32 b = 0, u32 c = 0) {
 
 // request buffer: little-endian integers aligned from the start of the payload (DSI stream)
 struct Buf {
-  u8 b[512];
+  u8 b[1100];  // a whole batch of ours (hud_tx 1: 2 + kBatchMax bytes of data) and the message header
   u32 n;
   Buf() : n(0) {
   }
@@ -492,6 +492,24 @@ void onData(void *, void *is) {
     if (dst == g_self && src != g_self && inst == g_inst && fkt == 0x210 && (op == 0xF || op == 9)) {
       g_textNo++;
       textRefused(nowMs());
+    }
+    // hud_tx 1: the cluster answers our batch with a batch (function 0x300): its ResultAcks / ErrorAcks for the picture calls count as
+    // single answers do
+    if (dst == g_self && src != g_self && inst == g_inst && fkt == 0x300 && an >= 2) {
+      const u8 *r = p + 34, *e = p + 32 + an;
+      while (r + 4 <= e) {
+        u16 rf = (u16)(r[0] << 4 | r[1] >> 4), rn = (u16)(r[2] << 8 | r[3]);
+        u8 ro = r[1] & 15;
+        if (r + 4 + rn > e)
+          break;
+        if (rf == 0x21D || rf == 0x220 || rf == 0x20E) {
+          if (ro == kOpResultAck)
+            g_picTaken++;
+          else if (ro == 0xF || ro == 9)
+            g_picRefused++;
+        }
+        r += 4 + rn;
+      }
     }
     if (dst == g_self && src != g_self && inst == g_inst && (fkt == 0x21D || fkt == 0x220 || fkt == 0x20E)) {
       if (op == kOpResultAck)
@@ -915,10 +933,11 @@ void chooseBox() {
     logf1("CarPlayMenu: HUD: hud_hide: %u handle(s) made invisible on every picture", g_nHide);
   u32 tx = 0;
   g_txSet = readSwitch("hud_tx", &tx, 0);
-  g_drawTx = !g_txSet || tx == 4 ? 4 : 0;
+  g_drawTx = !g_txSet ? 4 : tx == 0 || tx == 1 ? tx : 4;
   if (g_txSet && g_log)
-    g_log(g_drawTx ? "CarPlayMenu: HUD: drawing calls with transmission type 4 (switch hud_tx)"
-                   : "CarPlayMenu: HUD: drawing calls with transmission type 0 (switch hud_tx)");
+    g_log(g_drawTx == 4   ? "CarPlayMenu: HUD: drawing calls with transmission type 4 (switch hud_tx)"
+          : g_drawTx == 1 ? "CarPlayMenu: HUD: drawing calls as our own batches, transmission type 1 (switch hud_tx 1, untested in a car)"
+                          : "CarPlayMenu: HUD: drawing calls with transmission type 0 (switch hud_tx)");
   g_comma = readSwitch("hud_comma", 0, 0);
   if (g_comma && g_log)
     g_log("CarPlayMenu: HUD: the distance's decimal comma sent as it is (switch hud_comma)");
@@ -1097,6 +1116,46 @@ const u32 kTxSwitch = ~0u;
 const u32 kTxcFlush = 0x100;
 const u8 kOpStatus = 0xC;
 volatile u16 g_flushFkt[2];
+// hud_tx 1 (test switch, untested in a car): the plugin builds the packetizer's batch itself and sends it as one asynchronous message
+// (transmission type 1, MOST High) to the terminal's function 0x300 (OpType 0 Set): `length of the records u16`, then records
+// `FktID << 4 | OpType u16, length u16, data`, OpType 6 (StartResultAck) as single calls go. The terminal's batch parser takes such a
+// batch on its packetizer connection 82.<inst>.300.0 (HMIEmu: the BMW 6WB, MINI F54 and MINI digital cluster in emulation; the J5's
+// batching and its timer are not involved); the cluster answers with a batch of ResultAcks (function 0x300). At most kBatchMax bytes
+// of records a batch (the MINI digital cluster's parser takes 1000), a record at most kRecMax bytes of data (the 6WB's packetizer
+// limit); a longer call goes on its own as one type-1 message. g_batch[slot]: the records for that terminal, sent by flushBatch.
+const u32 kBatchMax = 1000, kRecMax = 400;
+const u8 kOpSet = 0;
+u8 g_batch[2][2 + kBatchMax];
+u32 g_batchN[2];
+bool sendBatch(int sl) {
+  u32 n = g_batchN[sl];
+  if (!n)
+    return false;
+  g_batchN[sl] = 0;
+  u8 *b = g_batch[sl];
+  b[0] = (u8)(n >> 8);
+  b[1] = (u8)n;
+  return g_hostOf[sl] && send(g_hostOf[sl], kFBlock, instOf(sl), 0x300, kOpSet, b, 2 + n, 1);
+}
+// one call into the terminal's batch (a full batch goes first); a call too long for a record goes alone, as one type-1 message
+bool batchAdd(int sl, u16 fkt, const u8 *d, u32 n) {
+  if (sl < 0)
+    return false;
+  if (n > kRecMax) {
+    sendBatch(sl);
+    return g_hostOf[sl] && send(g_hostOf[sl], kFBlock, instOf(sl), fkt, kOpStartResultAck, d, n, 1);
+  }
+  if (g_batchN[sl] + 4 + n > kBatchMax)
+    sendBatch(sl);
+  u8 *r = g_batch[sl] + 2 + g_batchN[sl];
+  r[0] = (u8)(fkt >> 4);
+  r[1] = (u8)((fkt & 15) << 4 | kOpStartResultAck);
+  r[2] = (u8)(n >> 8);
+  r[3] = (u8)n;
+  memcpy(r + 4, d, n);
+  g_batchN[sl] += 4 + n;
+  return true;
+}
 bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = kTxSwitch) {
   if (!g_registered || !g_host)
     return false;
@@ -1106,8 +1165,8 @@ bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = kTxSwitch)
     g_picFirstMs = nowMs() ? nowMs() : 1;
   dbgOut(fkt, d, n);
   noteSent(fkt, d, n);
-  bool ok = send(g_host, kFBlock, g_inst, fkt, kOpStartResultAck, d, n, tx);
   int fs = slotOf(g_inst);
+  bool ok = tx == 1 ? batchAdd(fs, fkt, d, n) : send(g_host, kFBlock, g_inst, fkt, kOpStartResultAck, d, n, tx);
   if (tx == 4 && fs >= 0) {
     g_flushFkt[fs] = fkt;
     if (!primary && fkt != 0xC04 && mirrorHost())
@@ -1129,10 +1188,15 @@ bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = kTxSwitch)
     if (fkt == kAddPolygonFkt && g_6wb && n >= 6 && (h0 == hBufA || h0 == hBufB))
       box2Points(m, n);
     noteSent(fkt, m, n);
-    usleep(5000);
-    send(mh, kFBlock, instOf(1 - slotOf(g_inst)), fkt, kOpStartResultAck, m, n, tx);
+    if (tx == 1)
+      batchAdd(1 - fs, fkt, m, n);
+    else {
+      usleep(5000);
+      send(mh, kFBlock, instOf(1 - slotOf(g_inst)), fkt, kOpStartResultAck, m, n, tx);
+    }
   }
-  usleep(tx == 4 ? 1000 : 20000);  // type 0: like the navigation, one call at a time; type 4: a picture's calls together (flushBatch)
+  if (tx != 1)
+    usleep(tx == 4 ? 1000 : 20000);  // type 0: like the navigation, one call at a time; type 4: a picture's calls together (flushBatch)
   return ok;
 }
 // 1.3.9: the size question for the copies' picture buffer on the other terminal (both forms, transmission 0 and 4, as askSizes)
@@ -2309,6 +2373,8 @@ void initTerminal() {
 bool flushBatch() {
   bool any = false;
   for (int sl = 0; sl < 2; sl++) {
+    if (sendBatch(sl))  // hud_tx 1: our own batch
+      any = true;
     u16 f = g_flushFkt[sl], h = g_hostOf[sl];
     if (!f)
       continue;
