@@ -1415,7 +1415,7 @@ u32 flagNum(const char *path, u32 def, u32 lo, u32 hi) {
   }
   return any && v >= lo && v <= hi ? v : def;
 }
-bool connIniApply(bool wide, bool nudge, bool pad, bool ts) {
+bool connIniApply(bool wide, bool nudge, bool pad, bool ts, bool checkScreen = false) {
   pathmgr_unlink(kConn);  // reads Connectivity's own file
   if (!wide && !nudge && !pad && !ts) {
     unlink(kConnFs);
@@ -1447,7 +1447,7 @@ bool connIniApply(bool wide, bool nudge, bool pad, bool ts) {
   {
     u32 v[4] = { 0, 0, 0, 0 };
     int k = 0;
-    int fd = open("/var/opt/hmi/data/rw/carplaymenu/screen_size", 0);
+    int fd = checkScreen ? -1 : open("/var/opt/hmi/data/rw/carplaymenu/screen_size", 0);
     if (fd >= 0) {
       char t[64];
       long r = read(fd, t, sizeof t - 1);
@@ -1478,7 +1478,7 @@ bool connIniApply(bool wide, bool nudge, bool pad, bool ts) {
     if (wide && k)
       snprintf(sl, sizeof sl, " screen_size %u x %u, %u x %u mm", v[0], v[1], v[2], v[3]);
   }
-  if (b && o && n < cap)
+  if (b && o && n < cap && (!checkScreen || (r == 0 && ini::matchesBmwScreen(b, n, displayWidth()))))
     m = ini::patchConn(b, n, o, wide, nudge, pad ? ps : 0, ts, scr, &ww, brandMini() ? 0 : 1, displayWidth());
   if (m) {
     int w = open(kConnFs, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -1668,6 +1668,13 @@ bool brandMini() {
 // IHmiVariantServer (read from 1703's libhmidb: get<IHmiVariantServer> returns the record, the users load +8); that object counts only
 // when its vtable slot 3 is CHmiVariantServer::isVariantSet (libhmicoding.so's export), which is then called. Anything else: not known
 // (-1), nothing called. Once per HMI start.
+bool kHudOnly;  // read once in CarPlayMenu_create (named as the constant it replaced)
+const pbw::WideLayout *hudWideLayout();
+// On the nine BMW layouts, the HMI's 0x9C71 forwards to 0xEDC. A failed lookup also returns false.
+// Only accept matching readings with exactly one raw value selected (3000, byte 39, mask 0x80).
+int checkedFullscreen(bool hmi, bool active, bool inactive) {
+  return active != inactive && hmi == active ? (active ? 1 : 0) : -1;
+}
 int g_fsCoded = -2;  // -2 not asked yet, -1 not known, 0 not coded, 1 coded
 int fsCoded() {
   if (g_fsCoded != -2)
@@ -1693,8 +1700,15 @@ int fsCoded() {
                     : !srv                   ? "no variant server"
                     : vt[3] != (void *)isSet ? "not the expected variant server"
                                              : 0;
-  if (!why)
-    g_fsCoded = isSet(srv, 0x9c71) ? 1 : 0;
+  if (!why) {
+    bool hmi = isSet(srv, 0x9c71);
+    g_fsCoded = hmi ? 1 : 0;
+    if (kHudOnly && !brandMini() && hudWideLayout()) {
+      g_fsCoded = checkedFullscreen(hmi, isSet(srv, 0xedc), isSet(srv, 0xedb));
+      if (g_fsCoded < 0)
+        why = "missing or conflicting fullscreen variants";
+    }
+  }
   char b[160];
   snprintf(b, sizeof b, "CarPlayMenu: CARPLAY_FULLSCREEN coding (variant 0x9C71): %s%s",
            g_fsCoded == 1   ? "coded"
@@ -1704,12 +1718,25 @@ int fsCoded() {
   logLine(b);
   return g_fsCoded;
 }
-// The layout patch of this build for this car's brand (0 = none). Without a known build (HUD-only, or an HMI build not in the table),
-// with CARPLAY_FULLSCREEN coded: 4, the layout recognised by its content. The coding sets the HMI's flag itself, so no HMI code is
-// patched: only the layout and carplay.ini.
+const char *const kConnOurs = "/var/opt/hmi/data/rw/carplaymenu/carplay-conn.ours";
+// 4 uses existing coding. 6 is the experimental HUD-only layout with coding confirmed off.
+// Neither path loads a build table or changes executable code.
+const pbw::WideLayout *hudWideLayout() {
+  char version[160];
+  int fd = open(kVersion, 0);
+  if (fd < 0)
+    return 0;
+  long n = read(fd, version, sizeof version);
+  close(fd);
+  return n > 0 && n < sizeof version ? pbw::wideLayout(version, (u32)n) : 0;
+}
 u32 fsLayout() {
-  if (!g_build)
-    return fsCoded() == 1 ? 4 : 0;
+  if (!g_build) {
+    int coded = fsCoded();
+    if (coded == 1)
+      return 4;
+    return kHudOnly && coded == 0 && !brandMini() && hudWideLayout() ? 6 : 0;
+  }
   return brandMini() ? g_build->pbw : g_build->pbwBmw;
 }
 bool fsAvailable() {
@@ -1720,8 +1747,11 @@ bool fsAvailable() {
 // is read without the links, removed first; the other brand's links and copy go.
 // apply false: only whether it would work (the menu row; nothing unlinked, written or linked, nothing logged but the verdict).
 bool fullscreenLayout(bool apply = true);
+void fullscreenOff();
 bool fullscreenOn() {
   g_fsOk = fullscreenLayout();
+  if (!g_fsOk && kHudOnly && !brandMini() && flagGet(kSsmCommonFs))
+    fullscreenOff();
   return g_fsOk;
 }
 // Kind 4 (no known build, CARPLAY_FULLSCREEN coded): the patchers in turn, each checks the structure and refuses anything else.
@@ -1729,8 +1759,35 @@ u32 patchByContent(bool mini, const u8 *b, u32 n, u8 *o) {
   u32 m = mini ? pbw::patch(b, n, o) : pbw::patchCommon1703(b, n, o);
   return m ? m : mini ? pbw::patchFixed(b, n, o) : pbw::patchCommon1607(b, n, o);
 }
+// A coded BMW can widen the slot while Connectivity still offers only split-screen video.
+// A menu probe never unlinks files. On restart read the original behind our own link.
+bool needsWideVideo(bool applying = false, bool allowDual = false) {
+  u32 w = displayWidth();
+  if (!((w == 1280 && g_dispH == 480) || (w == 1440 && g_dispH == 540)))
+    return false;
+  // A touchpad-only copy still leaves the stock template visible for probing.
+  if (flagGet(kConnFs) && !flagGet(kConnOurs))
+    return false;
+  if (flagGet(kIniFs)) {
+    if (!applying || !flagGet(kConnOurs))
+      return false;
+    pathmgr_unlink(kIni);  // check the stock template even after boot.sh relinked our copy
+  }
+  int fd = open(kIni, 0);
+  if (fd < 0)
+    return false;
+  u8 *b = (u8 *)malloc(8192);
+  long n = b ? read(fd, b, 8192) : -1;
+  u8 extra;
+  bool ok = n > 0 && ini::supportedBmwTemplate(b, (u32)n, allowDual) && read(fd, &extra, 1) == 0;
+  free(b);
+  close(fd);
+  return ok;
+}
+
 bool fullscreenLayout(bool apply) {
-  if (!fsAvailable()) {
+  u32 kind = fsLayout();
+  if (!kind) {
     if (apply)
       logLine(g_build ? "CarPlayMenu: fullscreen: not available on this HMI build, nothing changed"
                       : "CarPlayMenu: fullscreen: HMI build not known and CARPLAY_FULLSCREEN not coded, nothing changed");
@@ -1739,7 +1796,16 @@ bool fullscreenLayout(bool apply) {
   bool mini = brandMini();
   const char *const *paths = mini ? kSsmPaths : kSsmCommonPaths;
   const char *fs = mini ? kSsmFs : kSsmCommonFs;
-  u32 kind = fsLayout();
+  const pbw::WideLayout *verified = kHudOnly && !mini ? hudWideLayout() : 0;
+  // A saved switch can skip the menu probe. Recheck the template on every boot.
+  // Keep an existing override through a coding change, but never offer a new one
+  // for a coded display with native wide profiles.
+  bool allowDual = kind == 6 || (apply && flagGet(kIniFs) && flagGet(kConnOurs));
+  if ((kind == 6 && !verified) || (verified && !needsWideVideo(apply, allowDual))) {
+    if (apply)
+      logLine("CarPlayMenu: unsupported display or video template for experimental fullscreen");
+    return false;
+  }
   if (apply) {
     for (int i = 0; i < 2; i++) {
       pathmgr_unlink(kSsmPaths[i]);
@@ -1747,10 +1813,13 @@ bool fullscreenLayout(bool apply) {
     }
     unlink(mini ? kSsmCommonFs : kSsmFs);
   }
+  int source = -1;
   {  // made again every time from the original: a plugin update changes it (1703: + the panel)
     int fd = -1;
-    for (int i = 0; i < 2 && fd < 0; i++)
+    for (int i = 0; i < 2 && fd < 0; i++) {
+      source = i;
       fd = open(paths[i], 0);
+    }
     if (fd < 0) {
       if (apply)
         logLine(mini ? "CarPlayMenu: fullscreen: MINI layout not found" : "CarPlayMenu: fullscreen: common layout not found");
@@ -1763,21 +1832,29 @@ bool fullscreenLayout(bool apply) {
     while (b && o && n < cap && (r = read(fd, b + n, cap - n)) > 0)
       n += (u32)r;
     close(fd);
-    if (!mini && (kind == 1 || kind == 4) && b && o && n < cap &&
-        (kind == 1 || pbw::hasFullscreen006(b, n) || pbw::hasFullscreenNamed(b, n) || pbw::hasFullscreenIndexed(b, n))) {
-      // 006 / 1903, or coded: the HMI's own full-width slot, nothing to write. 006's indices, the names (1903), or 006's slot by
-      // shape with the build's own indices (1807, 1811, 1911, 2003, 2103, 2111)
-      bool ok = pbw::hasFullscreen006(b, n) || pbw::hasFullscreenNamed(b, n) || pbw::hasFullscreenIndexed(b, n);
+    if (verified && (!b || !o || n == cap || r != 0 || (kind == 4 && !pbw::matchesWideLayout(verified, b, n)))) {
+      free(b);
+      free(o);
+      if (apply)
+        logLine("CarPlayMenu: fullscreen: BMW layout does not match the HMI version");
+      return false;
+    }
+    // A coded display uses the HMI's own slot. A verified layout already passed the slot check.
+    bool nativeSlot = !mini && (kind == 1 || kind == 4) && b && o && n < cap &&
+                      (verified || pbw::hasFullscreen006(b, n) || pbw::hasFullscreenNamed(b, n) || pbw::hasFullscreenIndexed(b, n));
+    if (!mini && (kind == 1 || nativeSlot)) {
+      bool ok = nativeSlot;
       free(b);
       free(o);
       if (!apply)
-        return ok && kind == 1;  // coded: the HMI does it, the row would change nothing
+        return ok && (kind == 1 || verified);
       unlink(fs);
       logLine(ok ? "CarPlayMenu: fullscreen: common layout has the full-width slot (IsCarPlayFullscreen), no layout change"
                  : "CarPlayMenu: fullscreen: not the common iDrive 5 layout of this HMI build, nothing changed");
       return ok;
     }
     u32 m = !(b && o && n < cap) ? 0
+            : kind == 6          ? pbw::wideCopy(verified, b, n, o)
             : kind == 4          ? patchByContent(mini, b, n, o)
             : !mini              ? (kind == 3   ? pbw::patchCommon1607(b, n, o)
                                     : kind == 5 ? pbw::patchCommonRef(b, n, o)
@@ -1817,8 +1894,11 @@ bool fullscreenLayout(bool apply) {
     logLine("CarPlayMenu: fullscreen: wide CarPlay layout written");
   }
   int linked = 0;
-  for (int i = 0; i < 2; i++)
-    linked += pathmgr_symlink(fs, paths[i]) == 0;
+  for (int i = 0; i < 2; i++) {
+    bool ok = pathmgr_symlink(fs, paths[i]) == 0;
+    if (ok && (!verified || i == source))
+      linked++;
+  }
   if (!linked) {
     logLine("CarPlayMenu: fullscreen: ln -sP failed");
     return false;
@@ -2080,7 +2160,6 @@ void startStableTimer() {
 // connection. On iDrive 6 the menu shows only with the car coded for apps (A4A); without that the HMI never starts it and nothing
 // else changes (boot.sh skips its bootloop guard with hud_only). The rows this mode cannot use are hidden at start (rowsShown).
 const char *const kHudOnlyMark = "/var/opt/hmi/data/rw/Plugins/CarPlayMenu/hud_only";
-bool kHudOnly;  // read once in CarPlayMenu_create (named as the constant it replaced)
 // The HUD-only menu's "Enable touchpad" and "Touchpad sensitivity" (1.5.0, issue #29: BMW F06, iDrive 6 HMI ID5_2403-525-2403A
 // Build 1, a --hud install): iDrive 6's HMI passes the touchpad to CarPlay itself, but Connectivity's carplay.ini there had no
 // [TouchPadInput] and its coding could not add one, so the touchpad did nothing in CarPlay. Its owner put a copy with the section
@@ -2089,23 +2168,41 @@ bool kHudOnly;  // read once in CarPlayMenu_create (named as the constant it rep
 // Only on iDrive 6 (the installer's marker idrive6): iDrive 5's HMI needs the full plugin's touch hook. A copy is removed only when
 // this wrote it (carplay-conn.ours), so one made by hand stays.
 const char *const kIdrive6 = "/var/opt/hmi/data/rw/carplaymenu/idrive6";
-const char *const kConnOurs = "/var/opt/hmi/data/rw/carplaymenu/carplay-conn.ours";
 void hudPadApply() {
   bool pad = g_options[OPT_PAD].on && flagGet(kIdrive6);
   if (g_options[OPT_PAD].on && !pad)
     logLine("CarPlayMenu: touchpad: the HUD-only menu sets it up on iDrive 6 only (iDrive 5 needs the full install's hook)");
-  // full screen with CARPLAY_FULLSCREEN coded (fsLayout 4): the wide layout in place, so the iPhone renders as wide
+  // Only request wide video after the corresponding layout succeeded.
   bool wide = g_options[OPT_FS].on && fsAvailable() && g_fsOk;
-  if (!pad && !wide && !flagGet(kConnOurs)) {
-    unlink(kIniFs);  // the template's copy is only ever written for full screen here
-    return;          // Connectivity's: not ours, left as it is
+  if (!wide && !flagGet(kConnOurs) && (!pad || flagGet(kConnFs) || flagGet(kIniFs))) {
+    return;  // Leave unowned copies alone.
   }
-  bool ok = connIniApply(wide, false, pad, false);
+  bool checked = wide && !brandMini() && hudWideLayout();
+  bool ok = connIniApply(wide, false, pad, false, checked);
   flagSet(kConnOurs, ok && (pad || wide));
-  if (wide)
-    iniTemplate(true, false);
-  else
+  if (!wide) {
+    if (flagGet(kIniFs))
+      pathmgr_unlink(kIni);
     unlink(kIniFs);
+    return;
+  }
+  if (!checked && fsLayout() != 6) {
+    iniTemplate(true, false);
+    return;
+  }
+  if (!ok || !flagGet(kConnOurs) || !iniTemplate(true, false)) {
+    fullscreenOff();
+    pathmgr_unlink(kConn);
+    pathmgr_unlink(kIni);
+    unlink(kConnFs);
+    unlink(kIniFs);
+    // A failed fullscreen change must not silently disable a working touchpad.
+    bool restored = pad && connIniApply(false, false, true, false);
+    if (!restored)
+      unlink(kConnFs);
+    flagSet(kConnOurs, restored);
+    logLine("CarPlayMenu: experimental video setup failed, reverted the layout");
+  }
 }
 
 // Connectivity with libcppinch.so for the HUD picture (the alt-screen probe and the player). Full install: whenever something needs it
@@ -2138,9 +2235,13 @@ void applyAtStart() {
       return;
     }
     if (g_options[OPT_FS].on && fsAvailable())
-      fullscreenOn();  // CARPLAY_FULLSCREEN coded: the layout only (the link goes away at a reboot: made again)
-    else if (g_options[OPT_FS].on)
+      fullscreenOn();  // recreate the layout link after reboot
+    else if (g_options[OPT_FS].on) {
       fullscreenLayout();  // logs why not
+      // boot.sh can already have linked the previous run's layout before coding was read.
+      if (flagGet(kSsmCommonFs))
+        fullscreenOff();
+    }
     hudPadApply();  // Connectivity's carplay.ini copy for the next boot (iDrive 6 touchpad, full screen)
     if (g_altScreen)
       hudConn();  // the HUD picture: Connectivity's wrapper made again (a new binary copy after a software update)
@@ -3071,6 +3172,10 @@ bool toggle(int i) {
     else
       fullscreenOff();
     hudPadApply();
+    if (on && !g_fsOk && !brandMini() && hudWideLayout()) {
+      setOpt(OPT_FS, false);
+      return true;
+    }
     char b[160];
     snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (applies after Restart to apply)", g_options[i].label, on ? "ON" : "OFF");
     logLine(b);

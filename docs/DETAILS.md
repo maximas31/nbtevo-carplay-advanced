@@ -42,8 +42,7 @@ row and greys out the rest while that is off.
 - With the **turn-by-turn install** (`--hud`, the default on iDrive 6), or on an HMI build the plugin does not know, nothing in the
   HMI's code is patched. The knob tilts, knob zoom, the touchpad's tap and two-finger rows are left out, and so is *iDrive
   controller* when nothing is left on its page.
-- *Full-screen CarPlay* then shows only where the car is coded with `CARPLAY_FULLSCREEN` and the plugin knows that HMI's layout
-  well enough to widen it (below).
+- *Full-screen CarPlay* then depends on the layout, video configuration and coding. See the experimental BMW builds below.
 - *Touchpad* shows on iDrive 6 with the turn-by-turn install: there it adds the touchpad section some software lacks
   (issue #29).
 
@@ -175,8 +174,36 @@ With the full install on a known build, the plugin also forces the HMI's `CARPLA
 needed. Elsewhere it asks the HMI whether the car is coded with `CARPLAY_FULLSCREEN`. If so, the HMI sets that flag itself, and the
 plugin only widens the layout and `carplay.ini`, without patching any code. This works with the turn-by-turn install too.
 
-Where the HMI's own layout already fills the screen when coded (iDrive 6), the row stays hidden because there is nothing to
-add. Full screen without a known build has been tried in emulation only.
+With `--hud` and `CARPLAY_FULLSCREEN` already coded, a recognised BMW layout can fill the screen while Connectivity still
+offers only split-screen video. For the narrow template, the menu offers Full-screen CarPlay on 1280 × 480 and 1440 × 540 displays
+without existing plugin video overrides. This changes only the video configuration and requires no touch hooks.
+Native full-width templates keep the row hidden.
+
+After restarting, run `status` to compare the working CarPlay video width and height with the destination size.
+These values describe the configuration on disk. They cannot confirm what the iPhone is streaming.
+
+**Experimental, offline tests only.** If the HMI and raw coding values disagree, the menu hides this option on the builds below.
+With coding confirmed off, `--hud` can offer Full-screen CarPlay on these BMW builds.
+
+| HMI release | Build |
+| --- | --- |
+| 1807 | 29 |
+| 1811 | 34 |
+| 1903 | 41 |
+| 1911 | 22 and 32 |
+| 2003 | 1 |
+| 2103 | 37 |
+| 2111 | 28 |
+| 2403 | 1 |
+
+The menu requires a matching version and layout, a 1280 × 480 or 1440 × 540 display and a recognised stock video
+template. The tested 1807, 1811, 1903, 1911 (both builds) and 2003 packages share the same narrow BMW profiles.
+The tested 2103, 2111 and 2403 packages include both narrow and wide BMW profiles.
+Other firmware packages may use different templates. A matching layout alone does not guarantee the option appears.
+
+The plugin widens the CarPlay area and hides the preview in a temporary layout copy. It widens the narrow video
+profiles and leaves existing wide profiles intact. Leave the factory split-screen control off and use Restart to apply.
+This path has not been confirmed in a car.
 
 Route data belongs to one CarPlay connection. When its `mm-ipod` ends, a watcher retires only that session's RAM snapshots and
 links, including in the full-menu install. Ownership is selected at initialization, before guidance arrives, and active publication

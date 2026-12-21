@@ -59,6 +59,7 @@ LAYOUT_COMMON_ID5=/opt/hmi/ID5/data/ro/common/widget/generated/Spec_State_Merged
 MMIPOD=/opt/conn/bin/carplay/mm-ipod
 CONNECTIVITY=/opt/conn/bin/Connectivity
 CARPLAY_INI=/opt/conn/data/carplay/carplay.ini
+CARPLAY_WORKING=/var/opt/conn/carplay/carplay.ini
 NBT_AAD_PLUGIN=/opt/hmi/ID5/data/ro/Plugins/NbtAad
 BACKUPS=/var/opt/carplay-advanced-backups
 LOCK=/var/opt/carplay-advanced.lock
@@ -1161,7 +1162,25 @@ $(grep -v '^hmi ' "$WORK/build.tab")"
             fi
             case "$flags" in
                 *flag*) echo 'The layout keys the CarPlay slot (and the side panel) on IsCarPlayFullscreen: full screen is a state of that'
-                        echo 'flag, rendered by the HMI, not a separate layout.' ;;
+                        echo 'flag, rendered by the HMI, not a separate layout.'
+                        if [ "$KIND" = id5 ] && [ -z "$known" ] && [ "$scan_ok" -eq 0 ]; then
+                            case "$hmi_version" in
+                                *'ID5_1807-490-1809H Build 29'|\
+                                *'ID5_1811-490-1827D Build 34'|\
+                                *'ID5_1911-490-1922A Build 22'|\
+                                *'ID5_1911-490-1922L Build 32'|\
+                                *'ID5_2003-490-1936A Build 1'|\
+                                *'ID5_2103-520-2051A Build 37'|\
+                                *'ID5_2111-540-2142A Build 28'|\
+                                *'ID5_1903-490-1837J Build 41'|\
+                                *'ID5_2403-525-2403A Build 1'|\
+                                'NBTEvo_ID5_2403_Release-ID5_2403-525-2403A-Build-1')
+                                    echo '--hud can also offer experimental fullscreen with coding off if the BMW layout and video template match.'
+                                    echo 'Tested offline only. Leave split screen off.' ;;
+                            esac
+                            echo 'If CARPLAY_FULLSCREEN is already coded, the --hud menu can offer wider video on a supported BMW display'
+                            echo 'with the stock narrow video template. The menu checks this in the car. This does not enable the coding.'
+                        fi ;;
             esac
             if [ "$KIND" = id5 ] && { [ -n "$known" ] || [ "$scan_ok" -eq 1 ]; }; then
                 echo 'How the plugin undoes it: its HMI patches are made in memory at each start (none while the switch is off), and its'
@@ -2045,6 +2064,19 @@ if [ "$ACTION" = status ]; then
     say "$MMIPOD: $(link_state "$MMIPOD")"
     say "$CONNECTIVITY: $(link_state "$CONNECTIVITY")"
     say "$CARPLAY_INI: $(link_state "$CARPLAY_INI")"
+    # The option name can still say 800_480 after widening. Report only numeric fields from the first working screen.
+    if [ -r "$CARPLAY_WORKING" ]; then
+        video=$(sed -n '
+            /^\[Screen\]/!d
+            :screen
+                n
+                /^\[/q
+                s/^Width=\([0-9][0-9]*\).*$/Width=\1/p
+                s/^Height=\([0-9][0-9]*\).*$/Height=\1/p
+                s/^VideoURL=.*[?&]dstw=\([0-9][0-9]*\)&dsth=\([0-9][0-9]*\).*$/destination=\1x\2/p
+            b screen' "$CARPLAY_WORKING" 2>/dev/null | tr '\n' ' ')
+        if [ -n "$video" ]; then say "CarPlay video (working file): $video"; fi
+    fi
     if [ -f "$PLUGIN/libcpprobe.so" ]; then cluster_say "$(cluster_probe "$PLUGIN/libcpprobe.so")"; fi
     if [ -f "$SETTINGS/cluster" ]; then say "CarPlay directions (recorded at install): $(cat "$SETTINGS/cluster")"; fi
     if [ -f "$RECORD" ] && [ ! -L "$RECORD" ]; then
