@@ -2268,7 +2268,10 @@ if [ "$ACTION" = install ]; then
     fi
     if [ "$MODE" = hud ]; then
         add_need "$MMIPOD"
-        say "  build the route-guidance wrapper in $SETTINGS (a copy of mm-ipod + the librghook preload); hud_guidance switch on"
+        # a new turn-by-turn install starts with the directions on; an update keeps them off when the menu switched them off
+        GUIDANCE=on
+        if [ -f "$PLUGIN/hud_only" ] && [ -f "$SETTINGS/mm-ipod" ] && [ ! -f "$SETTINGS/hud_guidance" ]; then GUIDANCE=off; fi
+        say "  build the route-guidance wrapper in $SETTINGS (a copy of mm-ipod + the librghook preload); hud_guidance switch $GUIDANCE"
     fi
     if [ "$HOOK_OLD" -eq 1 ]; then say "  $START_SCREEN: replace the older boot-hook line with the current one"
     elif [ "$HOOKS" -eq 1 ]; then say "  $START_SCREEN: boot hook already present, left as it is"; else say "  $START_SCREEN: add the boot-hook line after the shebang"; fi
@@ -2565,7 +2568,9 @@ exec $B "$@"
 WRAP
     ksh -n "$BACKUP/staged-settings/mm-ipod" >/dev/null 2>&1 || die 'The generated mm-ipod wrapper does not parse with ksh -n.'
     chmod 755 "$BACKUP/staged-settings/mm-ipod"
-    echo 1 > "$BACKUP/staged-settings/hud_guidance" || die 'Cannot stage the hud_guidance switch.'     # not empty: see "1. backups"
+    if [ "$GUIDANCE" = on ]; then
+        echo 1 > "$BACKUP/staged-settings/hud_guidance" || die 'Cannot stage the hud_guidance switch.'     # not empty: see "1. backups"
+    fi
     # 1.5.0 (issue #29): the HUD-only menu's touchpad rows write Connectivity's carplay.ini copy only on iDrive 6, whose HMI passes the
     # touchpad to CarPlay itself (iDrive 5 needs the full plugin's hook); the plugin cannot tell the two apart, the installer can
     if [ "$KIND" = id6 ]; then echo 1 > "$BACKUP/staged-settings/idrive6" || die 'Cannot stage the iDrive 6 marker.'; fi

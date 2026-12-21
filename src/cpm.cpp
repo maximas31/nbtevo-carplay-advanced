@@ -3358,9 +3358,11 @@ bool setSens(int k) {
   }
   for (int j = 0; j < 3; j++)
     g_app->updateModel(kSens[j].model, j == k);
-  if (kHudOnly)
+  if (g_safe) {
+    // saved only: applied after Restart to apply, which leaves safe mode
+  } else if (kHudOnly)
     hudPadApply();  // iDrive 6: the touchpad's size in the carplay.ini copy
-  else if (touchAny() && !g_safe)
+  else if (touchAny())
     iniApply();  // the touchpad's size in Connectivity's carplay.ini
   char b[120];
   snprintf(b, sizeof b, "CarPlayMenu: Touchpad sensitivity -> %s (%u mm, applies after restart)", kSens[k].label, kSens[k].mm);
