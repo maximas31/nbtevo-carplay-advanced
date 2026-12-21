@@ -147,5 +147,7 @@
  "196": "Désactivé",
  "197": "Ce que CarPlay affiche dans le combiné : flèches de direction, carte ou guidage de l'iPhone. Carte ou guidage sur un seul écran à la fois.",
  "198": "Ce que CarPlay affiche dans le HUD : flèches de direction, carte ou guidage de l'iPhone. Carte ou guidage sur un seul écran à la fois.",
- "199": "Rien de CarPlay sur cet écran. Actif après redémarrage."
+ "199": "Rien de CarPlay sur cet écran. Actif après redémarrage.",
+ "202": "Autonomie vers iPhone (test)",
+ "203": "Envoie l'autonomie de la voiture à l'iPhone, avec une alerte à 50 km, pour que Plans propose des stations. À la prochaine connexion CarPlay."
 }

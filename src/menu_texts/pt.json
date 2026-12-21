@@ -147,5 +147,7 @@
  "196": "Desligado",
  "197": "O que o CarPlay mostra no painel de instrumentos: setas de direção, um mapa ou a navegação do iPhone. Mapa ou navegação num só display de cada vez.",
  "198": "O que o CarPlay mostra no HUD: setas de direção, um mapa ou a navegação do iPhone. Mapa ou navegação num só display de cada vez.",
- "199": "Nada do CarPlay neste display. Ativo após reiniciar."
+ "199": "Nada do CarPlay neste display. Ativo após reiniciar.",
+ "202": "Autonomia para iPhone (teste)",
+ "203": "Envia a autonomia do carro para o iPhone, com aviso aos 50 km, para os Mapas sugerirem postos. Na próxima ligação CarPlay."
 }

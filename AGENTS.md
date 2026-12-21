@@ -224,6 +224,7 @@ boot.sh (from /bin/start_screen.sh): path-manager links for the layout, carplay.
 | ... > Tester options > No clear before picture | 663 / 664 | clusterhud pref `bmp_noclear` = 1 (`kPrefBox`): no RemoveAll before a slot's C05 once it has shown one (draw.c); the first picture and the one after a clear still get it. On by default since 2.0.0-beta.7 (installer, once per car, marker `noclear_default`) | when clusterhud starts (after restart) |
 | ... > Tester options > 6WB HUD: base + layer (2.0.0-beta.16) | 773 / 774 | clusterhud pref `bmp_swap` = 0 (`kPrefBox`): the 6WB HUD's map as clusterhud's `bmp_delta` sends it, a whole base on picture surface 0x2C shown with frame 0x26, then layers of what changed on 0x2D, a new base at least every 10 s, instead of the 6WB default since clusterhud 0.5.16 (`CHS_QUIRK_BMP_SWAP`: every picture whole into the hidden one of 0x2C / 0x2D, then swapped; the sender a fork runs daily on an F33, issue #89). Unticked = no file = the profile's default. For the A / B test in the car: the layers send 2-6x less on a moving map, but a base and its layers in one pair are not seen in a car yet (beta.14 showed nothing, frame 0x26 hidden). No effect on other cars (no surface pair with the swap) | when clusterhud starts (after restart) |
 | ... > Tester options > Hardware video decoding (2.0.0-beta.15) | 765 / 766 | `hud_video_hw`: the map / guidance video (hudvideo.h) is decoded by the unit's own hardware, a second context of the factory mm-renderer (`kombi_hw_<pid>`, mdev push input, a hidden Screen window, a scaled read-back at the asked size on a thread of its own: pipdecoder.h, NBT-AAD's hardware session) instead of OpenH264; any failure closes it and OpenH264 goes on from the next keyframe. While it is on the picture keeps the size asked at the start (no shrink or cover to clusterhud's measured area). Car history: a CarPlay drop (reason 248) came with this path on 2026-12-02 and drops came without it later, hence a tester option for the A / B test. NBT-AAD itself decodes only in hardware (it removed its software decoder). The Ethernet cluster's picture-in-picture is decoded in hardware without this row (`hud_video_sw` turns that off); the row now matters for the MOST clusters and HUDs | when the player starts (the next map start) |
+| ... > Tester options > Fuel range to iPhone (test) | 1216 / 1217 | `vehicle_status`: the menu plugin opens its MOST client (hud.h listenRange, not in safe mode) and writes each change of the cluster's range (E0 0x512, or 0x504) to `/dev/shmem/carplaymenu-range`; librghook adds VehicleStatus to the identification at the next CarPlay connection and answers the iPhone. `range_warn_km` (default 50) is our low-range threshold. See "Fuel range to the iPhone". |
 | ... > Tester options > Sample video (command) | 648 / - | none: since 2.0.0-beta.7 as Size probe (`CPM_TEST=video`): 15 s of a moving 356 x 144 test picture through clusterhud, pictures a second to the log; on a picture-in-picture car on the display the video sink is on (`pipfollow.h`, the map player's rule) | at once |
 | ... > Tester options > Check Control filter | 604 / 605 | `cc_filter_on`: the three Check Control hooks (installCcHook: MOST popup decision, CCM adapter popup request, CommonAPI handlePopupRequest) on 1703-490 Build 139; they log every popup and drop the IDs in `cc_filter`. Off by default (2026-12-11: restarts and map lag on the drive after they went in) | after restart |
 | ... > Tester options > Rotation zoom by pinch (old) | 258 / 259 | `zoom_pinch` | within a second (pinch.c): "Enable rotation as zoom" goes back to the hidden two-finger pinch of up to 1.6.0-beta.2 instead of CarPlay's `changeMapZoomLevel` |
@@ -1977,3 +1978,29 @@ Open / not verified:
 - f-io/LIVI: multi-touch CarPlay HID descriptors.
 - mapbox-navigation-ios v0.40.0: the maneuver drawings (ISC).
 - NBT-AAD USB Tools (Yalozo/nbt-aad-usb-tools, MIT): the installer's pre-installation checks.
+
+## Fuel range to the iPhone
+
+Tester options > *Fuel range to iPhone (test)* (switch `vehicle_status`, menu ids 1213-1220, text ids 202 / 203). iAP2
+VehicleStatus (MFi R29 section 97.18): with a range and a low-range warning iOS can offer fuel stations in Maps. Message layout as
+documented by luka-dev/mib2q-carplay-rgi (`docs/connect-and-usb/VEHICLE_DATA_TO_PHONE.md`, accepted by an iPhone in an Audi); that
+project is GPL-3.0, none of its code is here.
+
+- **Range** (`src/hud.h` rangeSeen, in the HMI): the MOST client gets a copy of every message. KombiInterface `E0.00 0x512`
+  CRangeTankStatus, op C, 9 bytes: byte 6 state (0 / 1 valid), bytes 7-8 range km (0xFFF unknown); an F22 sent
+  `00 00 03 0a 00 09 00 00 63` (99 km, as on the cluster; byte 3 went 10 -> 9, probably litres). `0x504` CKombiExternalDisplay
+  (bytes 2-3 km, up to 0xFA0) is the range the HMI shows when a cluster sends it (not seen in the F22): it wins for a minute. Each
+  change: `/dev/shmem/carplaymenu-range` = `CFR1 <km> <seq>`.
+- **iPhone** (`src/rghook.c`, every librghook variant): `patch_ident` adds component 21 (`0x0F21`, Range 3, RangeWarning 6) and
+  `0xA101` (sent) / `0xA100`, `0xA102` (received): iOS refuses component 21 without all three. `0xA100` / `0xA102` are replaced
+  by the empty PowerUpdate like route guidance (`is_subst`: the 2017 driver leaks messages it does not know). After `0xA100`,
+  `vs_tick` (called at each `read()` of the driver, which reads with a timeout) sends `0xA101` (Range uint16 km, RangeWarning bool;
+  only what the iPhone asked for) at once and then on change, at most once a second, only while the link is idle (the iPhone
+  acknowledged our last packet, no driver packet half written), injected like StartRouteGuidanceUpdates (`inject_ctl`, `delta`).
+  The warning is ours: on at `range_warn_km` or below (default 50), off 15 km above. `0x1D03` after adding them writes
+  `/dev/shmem/carplaymenu-vehicle.rejected`: none until the next reboot, so the next identification is the factory's.
+- **Tests**: `tests/test_vehicle_status.py` (the link over a socket pair: identification, substitute, injected updates and
+  renumbering, idle gating, rate, hysteresis, stop, rejection, switch off; the MOST parse).
+- **Open** (not tried in a car): whether iOS starts the updates for this head unit (its VehicleInformation component 20 has no
+  EngineType), what Maps shows, whether the cluster's range is in km when the car is set to miles, outside temperature (Climate
+  `71.00 0x256`, not seen passively) and the cluster's own low-fuel warning (a Check Control message, not captured yet).

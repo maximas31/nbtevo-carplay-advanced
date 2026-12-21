@@ -23,7 +23,7 @@
    50       Touchpad sensitivity: Low, Medium, High
   223   Tester options: MOST type >, Wait time >, All calls on MOST High, HUD debug log, Detailed clusterhud log, Old pinch zoom for
            the knob, Size probe, Sample video, FPS counter, Map only while guiding, Picture when free, No clear before picture, 6WB
-           HUD: base + layer, Hardware video decoding, Check Control filter
+           HUD: base + layer, Hardware video decoding, Fuel range to iPhone (test), Check Control filter
   226     MOST type: Automatic, Type 0 (small calls only), Type 2 (MOST High), Type 4 (batch)
   612     Wait time: Wait for answer, 10 ms, 20 ms, 50 ms, 75 ms
   270 Full-screen CarPlay: CarPlay fills the whole screen instead of a window. Applies after a restart.
@@ -125,6 +125,8 @@
          Off: every picture whole, two areas in turn. After a restart.
   769 Hardware video decoding: Decodes the iPhone's map video in the head unit's video hardware (as NBT-AAD does), not in software:
          less load. Software takes over if it fails. Applies after a restart.
+ 1213 Fuel range to iPhone (test): Sends the car's fuel range to the iPhone, with a low-range warning at 50 km, so Maps can offer
+         fuel stations. At the next CarPlay connection.
   609 Check Control filter: Hooks the HMI to log Check Control popups; IDs in cc_filter get none. Off by default. Applies after a
          restart. -->
 <pluginApps>
@@ -214,6 +216,7 @@
       <raAction id="663"/>
       <raAction id="773"/>
       <raAction id="765"/>
+      <raAction id="1216"/>
       <raAction id="604"/>
       <raAction id="620"/>
       <raAction id="624"/>
@@ -375,6 +378,8 @@
       <textIdModel id="775" textId="189"><synonyms/></textIdModel>
       <raBoolModel id="766"/>
       <textIdModel id="767" textId="187"><synonyms/></textIdModel>
+      <raBoolModel id="1217"/>
+      <textIdModel id="1218" textId="202"><synonyms/></textIdModel>
       <raBoolModel id="605"/>
       <textIdModel id="606" textId="152"><synonyms/></textIdModel>
       <raBoolModel id="621"/>
@@ -528,6 +533,7 @@
       <textIdModel id="670" textId="168"><synonyms/></textIdModel>
       <textIdModel id="780" textId="190"><synonyms/></textIdModel>
       <textIdModel id="771" textId="188"><synonyms/></textIdModel>
+      <textIdModel id="1220" textId="203"><synonyms/></textIdModel>
       <textIdModel id="611" textId="153"><synonyms/></textIdModel>
       <raBoolModel id="62"/>
       <textIdModel id="63" textId="16"/>
@@ -624,6 +630,7 @@
       <raPreviewModel id="667" modelType="StatePreview" previewState="668"/>
       <raPreviewModel id="777" modelType="StatePreview" previewState="778"/>
       <raPreviewModel id="772" modelType="StatePreview" previewState="769"/>
+      <raPreviewModel id="1214" modelType="StatePreview" previewState="1213"/>
       <raPreviewModel id="608" modelType="StatePreview" previewState="609"/>
     </models>
     <events>
@@ -782,6 +789,7 @@
           <checkbox action="663" id="666" model="664" previewModel="667" text="" textModel="665"/>
           <checkbox action="773" id="776" model="774" previewModel="777" text="" textModel="775"/>
           <checkbox action="765" id="768" model="766" previewModel="772" text="" textModel="767"/>
+          <checkbox action="1216" id="1215" model="1217" previewModel="1214" text="" textModel="1218"/>
           <checkbox action="604" id="607" model="605" previewModel="608" text="" textModel="606"/>
         </components>
       </hmiState>
@@ -1180,6 +1188,11 @@
       <hmiState id="769" text="Hardware video decoding" textModel="767">
         <components>
           <label id="770" model="771" text=""><properties><property id="2" value="false"/><property id="9" value="560"/><property id="10" value="620"/><property id="20" value="0"/><property id="21" value="0"/></properties></label>
+        </components>
+      </hmiState>
+      <hmiState id="1213" text="Fuel range to iPhone (test)" textModel="1218">
+        <components>
+          <label id="1219" model="1220" text=""><properties><property id="2" value="false"/><property id="9" value="560"/><property id="10" value="620"/><property id="20" value="0"/><property id="21" value="0"/></properties></label>
         </components>
       </hmiState>
       <hmiState id="609" text="Check Control filter" textModel="606">

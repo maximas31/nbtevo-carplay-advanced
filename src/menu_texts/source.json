@@ -147,5 +147,7 @@
  "196": "Off",
  "197": "What CarPlay shows in the instrument cluster: turn arrows, a map or the iPhone's own guidance. A map or guidance shows on one display at a time.",
  "198": "What CarPlay shows in the head-up display: turn arrows, a map or the iPhone's own guidance. A map or guidance shows on one display at a time.",
- "199": "Nothing from CarPlay on this display. Applies after a restart."
+ "199": "Nothing from CarPlay on this display. Applies after a restart.",
+ "202": "Fuel range to iPhone (test)",
+ "203": "Sends the car's fuel range to the iPhone, with a low-range warning at 50 km, so Maps can offer fuel stations. At the next CarPlay connection."
 }

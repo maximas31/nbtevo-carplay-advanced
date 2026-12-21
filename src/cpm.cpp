@@ -238,6 +238,7 @@ enum {
   OPT_CLCARD,
   OPT_ROUND,
   OPT_HW,
+  OPT_RANGE,
   OPT_N
 };
 Option g_options[OPT_N] = {
@@ -283,6 +284,9 @@ Option g_options[OPT_N] = {
   // mm-renderer, NBT-AAD's path; pipdecoder.h) instead of OpenH264; hudvideo.h falls back to OpenH264 when it fails. Read when the
   // player starts
   { "hud_video_hw", 765, 766, "Hardware video decoding", false },
+  // Tester options: the car's fuel range to the iPhone (iAP2 VehicleStatus): the range off MOST here (hud.h rangeSeen), the messages to
+  // the iPhone in librghook (rghook.c, reads the switch when CarPlay connects)
+  { "vehicle_status", 1216, 1217, "Fuel range to iPhone (test)", false },
 };
 const unsigned kActRestart = 9;
 bool g_media, g_padTilts;  // test switches media_gestures, touchpad_tilts
@@ -2126,6 +2130,14 @@ void hudConn() {
 }
 
 void mapAreaFollow();
+// Tester options > Fuel range to iPhone (test): the MOST client that sees the cluster's range (hud.h listenRange). Not in safe mode.
+void rangeStart() {
+  if (!g_options[OPT_RANGE].on || g_safe)
+    return;
+  hud::g_log = logLine;
+  hud::g_debug = debugLog;
+  hud::listenRange(true);
+}
 void applyAtStart() {
   char b[200];
   if (kHudOnly) {
@@ -2144,6 +2156,7 @@ void applyAtStart() {
     hudPadApply();  // Connectivity's carplay.ini copy for the next boot (iDrive 6 touchpad, full screen)
     if (g_altScreen)
       hudConn();  // the HUD picture: Connectivity's wrapper made again (a new binary copy after a software update)
+    rangeStart();
     return;  // the rest: mm-ipod reads the switches when CarPlay connects
   }
   if (g_safe) {
@@ -2189,6 +2202,7 @@ void applyAtStart() {
   iniApply();  // width, NudgeSupport, touchpad, touchscreen (Connectivity's next start)
   if (g_media && touchAny() && !g_options[OPT_TWO].on)
     hud::start();  // MOST client for the volume
+  rangeStart();
 }
 
 // ---- menu handlers ------------------------------------------------------------------------------------------------------------------
@@ -3053,6 +3067,16 @@ bool toggle(int i) {
     logLine(b);
     return true;
   }
+  if (i == OPT_RANGE) {  // the range at once; the iPhone gets it from the next CarPlay connection (librghook reads the switch then)
+    if (on)
+      rangeStart();
+    else
+      hud::listenRange(false);
+    char b[160];
+    snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (applies at the next CarPlay connection)", g_options[i].label, on ? "ON" : "OFF");
+    logLine(b);
+    return true;
+  }
   if (i == OPT_HUDDBG) {  // no restart: the HUD (here, or in mm-ipod with the HUD-only menu) sees the file within 5 s
     char b[200];
     snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (HUDTerminal calls and answers go to %s)", g_options[i].label, on ? "ON" : "OFF",
@@ -3472,6 +3496,9 @@ bool onRound(void *, const bmw::Parcel &) {
 bool onHw(void *, const bmw::Parcel &) {
   return toggle(OPT_HW);
 }
+bool onRange(void *, const bmw::Parcel &) {
+  return toggle(OPT_RANGE);
+}
 bool onBlack(void *, const bmw::Parcel &) {
   return toggle(OPT_BLACK);
 }
@@ -3628,7 +3655,7 @@ void *g_vtbl[2 + kVtblSlots];
 
 bool appOnInit(bmw::PluginApp *self) {
   typedef bool (*Stub)(void *, const bmw::Parcel &);
-  static const Stub stubs[OPT_N] = { onFullscreen, onKnob, onPad, onTap, onTwo, onZoom, onHud, onFill, onBlink, onHudDbg, onHudVideo, onZoomRev, onClMap, onZoomCmd, onCard, onBlack, onCcf, onFps, onEag, onGuided, onClCard, onRound, onHw };
+  static const Stub stubs[OPT_N] = { onFullscreen, onKnob, onPad, onTap, onTwo, onZoom, onHud, onFill, onBlink, onHudDbg, onHudVideo, onZoomRev, onClMap, onZoomCmd, onCard, onBlack, onCcf, onFps, onEag, onGuided, onClCard, onRound, onHw, onRange };
   static const Stub sens[3] = { onSensLow, onSensMid, onSensHigh };
   for (int i = 0; i < OPT_N; i++) {
     if (!g_options[i].action)

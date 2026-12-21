@@ -147,5 +147,7 @@
  "196": "Disattivato",
  "197": "Cosa mostra CarPlay nel quadro strumenti: frecce di svolta, una mappa o la guida dell'iPhone. Mappa o guida su un solo display alla volta.",
  "198": "Cosa mostra CarPlay nell'HUD: frecce di svolta, una mappa o la guida dell'iPhone. Mappa o guida su un solo display alla volta.",
- "199": "Niente di CarPlay su questo display. Attivo dopo il riavvio."
+ "199": "Niente di CarPlay su questo display. Attivo dopo il riavvio.",
+ "202": "Autonomia all'iPhone (test)",
+ "203": "Invia l'autonomia dell'auto all'iPhone, con avviso a 50 km, così Mappe può proporre distributori. Alla prossima connessione CarPlay."
 }

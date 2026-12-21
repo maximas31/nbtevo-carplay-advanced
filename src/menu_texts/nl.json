@@ -147,5 +147,7 @@
  "196": "Uit",
  "197": "Wat CarPlay in het instrumentenpaneel toont: afslagpijlen, een kaart of de navigatie van de iPhone. Kaart of navigatie op één scherm tegelijk.",
  "198": "Wat CarPlay in de HUD toont: afslagpijlen, een kaart of de navigatie van de iPhone. Kaart of navigatie op één scherm tegelijk.",
- "199": "Niets van CarPlay op dit scherm. Werkt na herstart."
+ "199": "Niets van CarPlay op dit scherm. Werkt na herstart.",
+ "202": "Actieradius naar iPhone (test)",
+ "203": "Stuurt de actieradius van de auto naar de iPhone, met waarschuwing bij 50 km, zodat Kaarten tankstations kan tonen. Bij de volgende CarPlay-verbinding."
 }

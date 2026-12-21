@@ -102,6 +102,13 @@ Street names in other scripts get the coding the cluster takes (UTF-16, UTF-8, o
 iPhone gives no road name, the street line shows the maneuver's description. On the KOMBI the street is shortened to fit the
 windscreen HUD, and a highway exit shows its number.
 
+### Fuel range to the iPhone (test)
+
+*Tester options > Fuel range to iPhone (test)* sends the car's fuel range to the iPhone, with a low-range warning at 50 km (a
+`range_warn_km` file in the settings folder changes it), so that Maps can offer fuel stations. The range comes from the cluster
+over MOST (seen in a BMW F22). **Not tested in a car**: whether iOS uses it with this head unit is open. Developer notes:
+AGENTS.md, "Fuel range to the iPhone".
+
 ### Arrow style
 
 - **Fill toward the turn**: the arrow fills up with the effect colour as the turn gets closer.

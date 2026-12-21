@@ -147,5 +147,7 @@
  "196": "Desactivado",
  "197": "Lo que CarPlay muestra en el cuadro de instrumentos: flechas de giro, un mapa o la guía del iPhone. El mapa o la guía, en una sola pantalla a la vez.",
  "198": "Lo que CarPlay muestra en el HUD: flechas de giro, un mapa o la guía del iPhone. El mapa o la guía, en una sola pantalla a la vez.",
- "199": "Nada de CarPlay en esta pantalla. Se aplica al reiniciar."
+ "199": "Nada de CarPlay en esta pantalla. Se aplica al reiniciar.",
+ "202": "Autonomía al iPhone (prueba)",
+ "203": "Envía la autonomía del coche al iPhone, con aviso a 50 km, para que Mapas ofrezca gasolineras. En la próxima conexión CarPlay."
 }
