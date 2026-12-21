@@ -147,5 +147,7 @@
  "196": "Désactivé",
  "197": "Ce que CarPlay affiche dans le combiné : flèches de direction, carte ou guidage de l'iPhone. Carte ou guidage sur un seul écran à la fois.",
  "198": "Ce que CarPlay affiche dans le HUD : flèches de direction, carte ou guidage de l'iPhone. Carte ou guidage sur un seul écran à la fois.",
- "199": "Rien de CarPlay sur cet écran. Actif après redémarrage."
+ "199": "Rien de CarPlay sur cet écran. Actif après redémarrage.",
+ "200": "Flèches Waze (test)",
+ "201": "Lit la flèche et la distance de la carte Waze sur l'écran CarPlay et les affiche comme indications. Gardez Waze à l'écran. À la prochaine connexion CarPlay."
 }

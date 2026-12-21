@@ -147,5 +147,7 @@
  "196": "Desligado",
  "197": "O que o CarPlay mostra no painel de instrumentos: setas de direção, um mapa ou a navegação do iPhone. Mapa ou navegação num só display de cada vez.",
  "198": "O que o CarPlay mostra no HUD: setas de direção, um mapa ou a navegação do iPhone. Mapa ou navegação num só display de cada vez.",
- "199": "Nada do CarPlay neste display. Ativo após reiniciar."
+ "199": "Nada do CarPlay neste display. Ativo após reiniciar.",
+ "200": "Setas do Waze (teste)",
+ "201": "Lê a seta e a distância do cartão do Waze no ecrã CarPlay e mostra-as como indicações. Mantenha o Waze no ecrã. Na próxima ligação CarPlay."
 }

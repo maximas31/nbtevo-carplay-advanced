@@ -23,6 +23,7 @@ void _exit(int);
 #include "pipapi.h"
 #include "pipplayer.h"
 #include "hudvideo.h"
+#include "wazeread.h"
 #ifdef CPPIP_CHS
 #include "clusterhud.h"
 #include "pipfollow.h"
@@ -809,6 +810,11 @@ pip::HudVideo<pip::UnitApi> g_hud;
 }  // namespace
 
 __attribute__((constructor)) void cpPip() {
+  // Tester options > Waze arrows (test): the Waze reader (wazeread.h), started by the menu plugin; it ends when its switch goes
+  if (getenv("CPM_WAZE")) {
+    wzr::run();
+    _exit(0);
+  }
 #ifdef CPPIP_CHS
   // Tester options > Size probe / Sample video (cptest.h): CPM_TEST=size|video, started by the menu plugin; CPM_TEST=full (the Full
   // HUD picture) and CPM_TEST=caps (the cluster family), started by the installer app over SSH, which reads the FULLHUD / CAPS line

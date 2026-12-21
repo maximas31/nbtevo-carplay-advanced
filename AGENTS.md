@@ -68,6 +68,7 @@ was found in the car, and the rules for changing it. README.md is the short user
 | `src/kombi.h` | Directions on an Ethernet KOMBI: SOME/IP 0xB006 graph, client, display state machine (NBT-AAD port). |
 | `src/kombitemplate.h` | NBT-AAD's captured factory route graph, unchanged: do not edit or format. |
 | `src/rghook.c` | `librghook.so`, preloaded into mm-ipod: iAP2 route guidance (identification patch, decode, routeguidance file). |
+| `src/wazecard.h`, `src/wazeread.h`, `src/wazeglyphs.h`, `tools/waze_glyphs.py` | Waze arrows (test): the turn card read off the CarPlay picture (wazecard.h, freestanding), the reader process in `libcppip.so` (`CPM_WAZE=1`, wazeread.h), the digit templates (generated from Inter Bold; NOTICE). See "Waze arrows". |
 | `src/rgview.h` | The C interface between `rghook.c` and the C++ senders in mm-ipod (state snapshot, file helpers, kicks, markers, watcher). |
 | `src/rgkombi.cpp` | The KOMBI sender in mm-ipod (`librghook-kombi.so`, `-both`): worker thread, BMW-route yield, marker. |
 | `src/rgchs.c` | The clusterhud client (the default sender; tried on a computer and in emulation only, never on a car) in mm-ipod (`librghook-chs.so`): `rg_view` -> `struct chs_guidance`, and on drawing areas CarPlay's own `struct chs_drawing` (texts worded as 1.5.x, the menu's HUD effects); worker thread, events. The client library is compiled in from a clusterhud checkout (`CLUSTERHUD_SRC`), never copied here. |
@@ -224,6 +225,7 @@ boot.sh (from /bin/start_screen.sh): path-manager links for the layout, carplay.
 | ... > Tester options > No clear before picture | 663 / 664 | clusterhud pref `bmp_noclear` = 1 (`kPrefBox`): no RemoveAll before a slot's C05 once it has shown one (draw.c); the first picture and the one after a clear still get it. On by default since 2.0.0-beta.7 (installer, once per car, marker `noclear_default`) | when clusterhud starts (after restart) |
 | ... > Tester options > 6WB HUD: base + layer (2.0.0-beta.16) | 773 / 774 | clusterhud pref `bmp_swap` = 0 (`kPrefBox`): the 6WB HUD's map as clusterhud's `bmp_delta` sends it, a whole base on picture surface 0x2C shown with frame 0x26, then layers of what changed on 0x2D, a new base at least every 10 s, instead of the 6WB default since clusterhud 0.5.16 (`CHS_QUIRK_BMP_SWAP`: every picture whole into the hidden one of 0x2C / 0x2D, then swapped; the sender a fork runs daily on an F33, issue #89). Unticked = no file = the profile's default. For the A / B test in the car: the layers send 2-6x less on a moving map, but a base and its layers in one pair are not seen in a car yet (beta.14 showed nothing, frame 0x26 hidden). No effect on other cars (no surface pair with the swap) | when clusterhud starts (after restart) |
 | ... > Tester options > Hardware video decoding (2.0.0-beta.15) | 765 / 766 | `hud_video_hw`: the map / guidance video (hudvideo.h) is decoded by the unit's own hardware, a second context of the factory mm-renderer (`kombi_hw_<pid>`, mdev push input, a hidden Screen window, a scaled read-back at the asked size on a thread of its own: pipdecoder.h, NBT-AAD's hardware session) instead of OpenH264; any failure closes it and OpenH264 goes on from the next keyframe. While it is on the picture keeps the size asked at the start (no shrink or cover to clusterhud's measured area). Car history: a CarPlay drop (reason 248) came with this path on 2026-12-02 and drops came without it later, hence a tester option for the A / B test. NBT-AAD itself decodes only in hardware (it removed its software decoder). The Ethernet cluster's picture-in-picture is decoded in hardware without this row (`hud_video_sw` turns that off); the row now matters for the MOST clusters and HUDs | when the player starts (the next map start) |
+| ... > Tester options > Waze arrows (test) | 1208 / 1209 | `waze_arrows`: cpm.cpp wazeStart spawns `/bin/cat` with `LD_PRELOAD=libcppip.so` and `CPM_WAZE=1` at the HMI start and on the tick (not in safe mode); the reader (wazeread.h) writes `/dev/shmem/carplaymenu-waze` and ends when the file goes. librghook-chs.so reads the switch when CarPlay connects. See "Waze arrows". |
 | ... > Tester options > Sample video (command) | 648 / - | none: since 2.0.0-beta.7 as Size probe (`CPM_TEST=video`): 15 s of a moving 356 x 144 test picture through clusterhud, pictures a second to the log; on a picture-in-picture car on the display the video sink is on (`pipfollow.h`, the map player's rule) | at once |
 | ... > Tester options > Check Control filter | 604 / 605 | `cc_filter_on`: the three Check Control hooks (installCcHook: MOST popup decision, CCM adapter popup request, CommonAPI handlePopupRequest) on 1703-490 Build 139; they log every popup and drop the IDs in `cc_filter`. Off by default (2026-12-11: restarts and map lag on the drive after they went in) | after restart |
 | ... > Tester options > Rotation zoom by pinch (old) | 258 / 259 | `zoom_pinch` | within a second (pinch.c): "Enable rotation as zoom" goes back to the hidden two-finger pinch of up to 1.6.0-beta.2 instead of CarPlay's `changeMapZoomLevel` |
@@ -1977,3 +1979,30 @@ Open / not verified:
 - f-io/LIVI: multi-touch CarPlay HID descriptors.
 - mapbox-navigation-ios v0.40.0: the maneuver drawings (ISC).
 - NBT-AAD USB Tools (Yalozo/nbt-aad-usb-tools, MIT): the installer's pre-installation checks.
+
+## Waze arrows
+
+Waze opts out of CarPlay's route guidance (no `0x5201` route updates, route state 0), so the turn is read off the screen.
+Tester options > *Waze arrows (test)* (switch `waze_arrows`, menu ids 1205-1212, text ids 200 / 201).
+
+- **Reader** (`src/wazeread.h`, in `libcppip.so`, `CPM_WAZE=1`, priority 9, one at a time by `/dev/shmem/carplaymenu-waze.pid`):
+  finds the window whose `/dev/screen/<pid>/win-N/win-N` property file says `SCREEN_USAGE_VIDEO` and reads its `source viewport`
+  (in the F22, 1280 x 480 at 32,24 of a 1408 x 576 buffer). From `win-N-1.bmp` (32-bit, bottom-up or top-down) it reads only the
+  left 5/8 of the top 60 %. Runs only while `/dev/shmem/carplaymenu-chs.active` exists and `/dev/shmem/carplaymenu-waze.native`
+  does not. Picture interval 8 x the read time, 1 s to 3 s; stops after five reads over 1.5 s. A changed turn needs two equal reads.
+  Output, one write: `CPW1 <seq> <type> <angle> <metres> <units> <text>` or `CPW1 <seq> none`. Log
+  `/dev/shmem/carplaymenu-waze.log` (what it reads when that changes, and a small picture of an arrow it could not read).
+- **Recogniser** (`src/wazecard.h`, freestanding: no floats, `udiv`): the black card (every channel <= 12) at the top left, down to
+  the grey line above "and then"; its first ink row; the first column group is the arrow, the rest the distance. Arrow: largest
+  8-connected piece, a hole = roundabout (not read), the longest path's ends, the head = the end whose cross-section 8-22 % in is
+  wider; in = tail 0-10 % to 15-30 %, out = 55-70 % to 85-100 %; classes at 22.5 / 67.5 / 112.5 / 157.5 degrees (iAP2 types 3,
+  49/50, 1/2, 47/48, 4). Digits: 8 x 12 cells plus height, top and width against the first digit (`wazeglyphs.h`); a small mark low in
+  the line is the decimal point (or comma). Units: the whole word, 16 x 8 cells (m, km, ft, mi, yd, м, км).
+- **Consumer** (`rghook.c`, `RGHOOK_CHS` only): `rg_view_get` hands the reader's line to the clusterhud worker while the iPhone guides
+  no route of its own and the line's `seq` changed within 6 s (`rg_waze_view`); it keeps `/dev/shmem/carplaymenu-waze.native` while
+  the iPhone does guide. After identification it starts the clusterhud client without waiting for a route message.
+- **Tests**: `tests/test_wazecard.py` (drawn cards in Arial Bold or DejaVu Sans Bold, the reader against a fake `/dev/screen`, the
+  line parser). `WAZE_FRAMES=<dir>` also reads real frames (`*-ok.ppm.gz`, `*-trace.ppm.gz`), which stay out of the repository;
+  the only real sample so far is a right turn at 50 m from an F22.
+- **Open**: whether the debug picture in `/dev/screen` is current on every unit and how long a read takes there; Waze's other arrows
+  (only one real one seen); day and night cards are both black in the frames seen.

@@ -147,5 +147,7 @@
  "196": "Aus",
  "197": "Was CarPlay im Kombiinstrument zeigt: Abbiegepfeile, eine Karte oder die Zielführung des iPhone. Karte oder Zielführung nur auf einem Display zugleich.",
  "198": "Was CarPlay im Head-up-Display zeigt: Abbiegepfeile, eine Karte oder die Zielführung des iPhone. Karte oder Zielführung nur auf einem Display zugleich.",
- "199": "Nichts von CarPlay auf diesem Display. Gilt nach Neustart."
+ "199": "Nichts von CarPlay auf diesem Display. Gilt nach Neustart.",
+ "200": "Waze-Pfeile (Test)",
+ "201": "Liest Pfeil und Entfernung aus der Waze-Karte auf dem CarPlay-Bildschirm und zeigt sie als Hinweise. Waze sichtbar lassen. Ab der nächsten CarPlay-Verbindung."
 }

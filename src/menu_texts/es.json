@@ -147,5 +147,7 @@
  "196": "Desactivado",
  "197": "Lo que CarPlay muestra en el cuadro de instrumentos: flechas de giro, un mapa o la guía del iPhone. El mapa o la guía, en una sola pantalla a la vez.",
  "198": "Lo que CarPlay muestra en el HUD: flechas de giro, un mapa o la guía del iPhone. El mapa o la guía, en una sola pantalla a la vez.",
- "199": "Nada de CarPlay en esta pantalla. Se aplica al reiniciar."
+ "199": "Nada de CarPlay en esta pantalla. Se aplica al reiniciar.",
+ "200": "Flechas de Waze (prueba)",
+ "201": "Lee la flecha y la distancia de la tarjeta de Waze en la pantalla CarPlay y las muestra como indicaciones. Deja Waze en pantalla. En la próxima conexión CarPlay."
 }

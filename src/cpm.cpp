@@ -238,6 +238,7 @@ enum {
   OPT_CLCARD,
   OPT_ROUND,
   OPT_HW,
+  OPT_WAZE,
   OPT_N
 };
 Option g_options[OPT_N] = {
@@ -283,6 +284,9 @@ Option g_options[OPT_N] = {
   // mm-renderer, NBT-AAD's path; pipdecoder.h) instead of OpenH264; hudvideo.h falls back to OpenH264 when it fails. Read when the
   // player starts
   { "hud_video_hw", 765, 766, "Hardware video decoding", false },
+  // Tester options: the Waze reader (wazeread.h in libcppip.so, a process of its own): Waze's turn card read off the CarPlay screen and
+  // drawn as the iPhone's guidance (librghook-chs.so reads the switch when CarPlay connects; the reader ends when the file goes)
+  { "waze_arrows", 1208, 1209, "Waze arrows (test)", false },
 };
 const unsigned kActRestart = 9;
 bool g_media, g_padTilts;  // test switches media_gestures, touchpad_tilts
@@ -2126,6 +2130,18 @@ void hudConn() {
 }
 
 void mapAreaFollow();
+// Tester options > Waze arrows (test): the Waze reader (wazeread.h) in a libcppip.so process of its own, at the HMI start and when the
+// row is switched on. One at a time (its pid file); it ends by itself when the row is switched off. Not in safe mode.
+void wazeStart() {
+  if (!g_options[OPT_WAZE].on || g_safe)
+    return;
+  int (*sp)(int, const char *, const char *, ...) =
+      (int (*)(int, const char *, const char *, ...))dlsym(dlopen("libc.so.3", 2), "spawnle");
+  const char *envp[] = { "LD_PRELOAD=/fs/sda1/opt/hmi/data/ID5/Plugins/CarPlayMenu/libcppip.so", "CPM_WAZE=1", 0 };
+  int r = sp ? sp(3 /* P_NOWAITO */, "/bin/cat", "cat", (char *)0, envp) : -1;
+  logLine(r == -1 ? "CarPlayMenu: Waze reader: could not be started"
+                  : "CarPlayMenu: Waze reader: started (log: /dev/shmem/carplaymenu-waze.log)");
+}
 void applyAtStart() {
   char b[200];
   if (kHudOnly) {
@@ -2144,6 +2160,7 @@ void applyAtStart() {
     hudPadApply();  // Connectivity's carplay.ini copy for the next boot (iDrive 6 touchpad, full screen)
     if (g_altScreen)
       hudConn();  // the HUD picture: Connectivity's wrapper made again (a new binary copy after a software update)
+    wazeStart();
     return;  // the rest: mm-ipod reads the switches when CarPlay connects
   }
   if (g_safe) {
@@ -2189,6 +2206,7 @@ void applyAtStart() {
   iniApply();  // width, NudgeSupport, touchpad, touchscreen (Connectivity's next start)
   if (g_media && touchAny() && !g_options[OPT_TWO].on)
     hud::start();  // MOST client for the volume
+  wazeStart();
 }
 
 // ---- menu handlers ------------------------------------------------------------------------------------------------------------------
@@ -3053,6 +3071,13 @@ bool toggle(int i) {
     logLine(b);
     return true;
   }
+  if (i == OPT_WAZE) {  // the reader now; librghook-chs.so takes its turns from the next CarPlay connection
+    wazeStart();
+    char b[160];
+    snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (applies at the next CarPlay connection)", g_options[i].label, on ? "ON" : "OFF");
+    logLine(b);
+    return true;
+  }
   if (i == OPT_HUDDBG) {  // no restart: the HUD (here, or in mm-ipod with the HUD-only menu) sees the file within 5 s
     char b[200];
     snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (HUDTerminal calls and answers go to %s)", g_options[i].label, on ? "ON" : "OFF",
@@ -3472,6 +3497,9 @@ bool onRound(void *, const bmw::Parcel &) {
 bool onHw(void *, const bmw::Parcel &) {
   return toggle(OPT_HW);
 }
+bool onWaze(void *, const bmw::Parcel &) {
+  return toggle(OPT_WAZE);
+}
 bool onBlack(void *, const bmw::Parcel &) {
   return toggle(OPT_BLACK);
 }
@@ -3628,7 +3656,7 @@ void *g_vtbl[2 + kVtblSlots];
 
 bool appOnInit(bmw::PluginApp *self) {
   typedef bool (*Stub)(void *, const bmw::Parcel &);
-  static const Stub stubs[OPT_N] = { onFullscreen, onKnob, onPad, onTap, onTwo, onZoom, onHud, onFill, onBlink, onHudDbg, onHudVideo, onZoomRev, onClMap, onZoomCmd, onCard, onBlack, onCcf, onFps, onEag, onGuided, onClCard, onRound, onHw };
+  static const Stub stubs[OPT_N] = { onFullscreen, onKnob, onPad, onTap, onTwo, onZoom, onHud, onFill, onBlink, onHudDbg, onHudVideo, onZoomRev, onClMap, onZoomCmd, onCard, onBlack, onCcf, onFps, onEag, onGuided, onClCard, onRound, onHw, onWaze };
   static const Stub sens[3] = { onSensLow, onSensMid, onSensHigh };
   for (int i = 0; i < OPT_N; i++) {
     if (!g_options[i].action)

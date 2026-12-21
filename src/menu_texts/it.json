@@ -147,5 +147,7 @@
  "196": "Disattivato",
  "197": "Cosa mostra CarPlay nel quadro strumenti: frecce di svolta, una mappa o la guida dell'iPhone. Mappa o guida su un solo display alla volta.",
  "198": "Cosa mostra CarPlay nell'HUD: frecce di svolta, una mappa o la guida dell'iPhone. Mappa o guida su un solo display alla volta.",
- "199": "Niente di CarPlay su questo display. Attivo dopo il riavvio."
+ "199": "Niente di CarPlay su questo display. Attivo dopo il riavvio.",
+ "200": "Frecce di Waze (test)",
+ "201": "Legge freccia e distanza dalla scheda di Waze sullo schermo CarPlay e le mostra come indicazioni. Tieni Waze sullo schermo. Alla prossima connessione CarPlay."
 }
