@@ -872,7 +872,10 @@ first in `LD_PRELOAD`; other `write()` calls go to the next library in the chain
   0, and only for the pictures drawn by their angle (roundabouts 6, 7, 28..46 or junction type 1; types 0, 3, 5): the description's
   clock direction (`N시`, after it 방향 / 출구 for a non-roundabout type; `N o'clock`; N 1..12, 9 = -90, 2 = +60, 12 = 0), else for exit n
   (28..46) the n-th junction road (field 10) met going round (anticlockwise: highest angle first, the entry at +-160..180 left out;
-  clockwise in left-hand traffic). Published as `maneuver_exit_angle` with `maneuver_exit_angle_from::description|exit_number`; the
+  clockwise in left-hand traffic). Not counted when the iPhone sent a 0 and no junction road lies within 10 degrees of it
+  (`zero_is_real`, issue #109): Apple Maps sends real degrees and leaves the exit taken out of the roads (a straight exit 2 of 4: 0,
+  roads 90 and -91), so its 0 is straight ahead and the count gave the left road. Google Maps sent 0 / 90 / -90 and no roads (one
+  route, CarPlay Simulator 2026-12-22). Published as `maneuver_exit_angle` with `maneuver_exit_angle_from::description|exit_number`; the
   KOMBI gets it through `rg_view_get`. `tests/test_rghook_roundabout.py`. KakaoNavi's real description text is not known yet.
 - **Start marker after a reroute** (`cur_view`, 1.2.1, issue #9, F25 X3): after a reroute the current list is `[0, 1]` (the start
   marker, type 11, at 0 m, and the first real turn) and becomes `[1, 2]` only later, so the HUD drew the start marker (sometimes
