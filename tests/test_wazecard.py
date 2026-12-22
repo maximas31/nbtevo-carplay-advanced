@@ -69,6 +69,7 @@ int main(void) {
   show("CPW1 5 7 0 50 2 50 m\n", 9700);    /* a type the reader never writes */
   show("CPW1 6 2 90 50 9 50 m\n", 9800);   /* units out of range */
   show("XYZ1 7 2 90 50 2 50 m\n", 9900);
+  show("CPW1 9 6 -90 280 2 280 m\n", 9950);  /* a roundabout */
   show("CPW1 8 4 -180 300 4 1000 ft\n", 10000);
   return 0;
 }
@@ -85,10 +86,25 @@ def bold_font(size):
 def arrow(d, kind, x=162, y_tail=88, width=7):
     """A Waze-like arrow: up from the tail, then a bend to the given angle (degrees, positive right), and a head."""
     white = (255, 255, 255)
-    if kind == 'ring':  # a roundabout: a ring and an exit
-        d.ellipse((x - 16, 40, x + 16, 72), outline=white, width=width)
-        d.line((x, y_tail, x, 72), fill=white, width=width)
-        d.line((x + 11, 46, x + 26, 32), fill=white, width=width)
+    if isinstance(kind, tuple):  # a roundabout ('ring', exit angle) as Waze 5.30 draws it (CarPlay Simulator, 2026-12-22)
+        a, cx, cy, r = kind[1], x, 48, 11  # the way driven white, anticlockwise from below; the rest of the ring dark grey
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(58, 63, 66), width=4)
+        if a == 'noexit':  # a white ring without an arrow
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=white, width=4)
+            d.line((cx, cy + r - 2, cx, cy + 26), fill=white, width=5)
+            return
+        if a == 180:  # no stub: the ring's line runs down on the left into the head
+            d.arc((cx - r, cy - r, cx + r, cy + r), 180, 45, fill=white, width=4)
+            d.line((cx - r + 2, cy, cx - r + 2, cy + 19), fill=white, width=4)
+            d.polygon([(cx - r - 7, cy + 18), (cx - r + 11, cy + 18), (cx - r + 2, cy + 29)], fill=white)
+            return
+        d.arc((cx - r, cy - r, cx + r, cy + r), a - 90, 90, fill=white, width=4)
+        d.line((cx, cy + r - 2, cx, cy + 26), fill=white, width=5)
+        ux, uy = math.sin(math.radians(a)), -math.cos(math.radians(a))
+        d.line((cx + 9 * ux, cy + 9 * uy, cx + 19 * ux, cy + 19 * uy), fill=white, width=5)
+        px, py = -uy, ux
+        d.polygon([(cx + 18 * ux + 9 * px, cy + 18 * uy + 9 * py), (cx + 18 * ux - 9 * px, cy + 18 * uy - 9 * py),
+                   (cx + 29 * ux, cy + 29 * uy)], fill=white)
         return
     if kind == 'uturn':  # up, round to the left, down, head down
         d.line((x, y_tail, x, 56), fill=white, width=width)
@@ -182,8 +198,25 @@ class Card(Base):
             with self.subTest(text=text):
                 self.assertEqual(self.read(card(90, text)), ('ok', 2, 90, m, u, s))
 
+    def test_point_under_the_digit(self):
+        # Waze's 7 hangs over the decimal point: no empty column between them ("7.2 km" was read as 72 km); a full card in that shape
+        im = card(90, text='')
+        d = ImageDraw.Draw(im)
+        f = bold_font(30)
+        d.text((212, 48), '7', fill=(255, 255, 255), font=f)
+        l, t, rt, b = d.textbbox((212, 48), '7', font=f)
+        d.rectangle((rt - 5, b - 4, rt - 2, b - 1), fill=(255, 255, 255))
+        d.text((rt + 3, 48), '2 km', fill=(255, 255, 255), font=f)
+        self.assertEqual(self.read(im), ('ok', 2, 90, 7200, 0, '7.2 km'))
+        self.assertEqual(self.read(card(90, '1,000 ft')), ('ok', 2, 90, 305, 4, '1000 ft'))
+
+    def test_roundabouts(self):
+        for a, ang in ((90, 90), (45, 45), (0, 0), (-45, -45), (-90, -90), (180, -180)):
+            with self.subTest(exit=a):
+                self.assertEqual(self.read(card(('ring', a), '170 m')), ('ok', 6, ang, 170, 2, '170 m'))
+
     def test_not_read(self):
-        self.assertEqual(self.read(card('ring'))[0], 'roundabout (ring)')
+        self.assertEqual(self.read(card(('ring', 'noexit')))[0], 'roundabout (ring)')
         self.assertEqual(self.read(card(90, text=''))[0], 'no distance')
         im = card(90)
         ImageDraw.Draw(im).rectangle((0, 0, 1279, 479), fill=(236, 238, 240))
@@ -261,7 +294,8 @@ class Line(Base):
         exe = self.build('rg', RG, 'c')
         out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(out, ["1 1 2 90 50 2 1 '50 m' 65537", "1 1 2 90 40 2 1 '40 m' 65537", "1 1 49 -45 1200 0 1 '1.2 km' 65538",
-                               '0', '0', '0', '0', '0', "1 1 4 -180 300 4 1 '1000 ft' 65539"])
+                               '0', '0', '0', '0', '0', "1 1 6 -90 280 2 1 '280 m' 65539",
+                               "1 1 4 -180 300 4 1 '1000 ft' 65540"])
 
 
 if __name__ == '__main__':

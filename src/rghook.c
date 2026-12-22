@@ -1445,7 +1445,7 @@ int rg_waze_view(struct rg_view *v, const char *line, u32 now) {
   if (!(s = waze_num(s, &type)) || *s++ != ' ' || !(s = waze_num(s, &angle)) || *s++ != ' ' || !(s = waze_num(s, &dist)) ||
       *s++ != ' ' || !(s = waze_num(s, &units)) || *s++ != ' ')
     return 0;
-  if (!(type == 1 || type == 2 || type == 3 || type == 4 || (type >= 47 && type <= 50)) || angle < -180 || angle > 180 || dist < 0 ||
+  if (!(type == 1 || type == 2 || type == 3 || type == 4 || type == 6 || (type >= 47 && type <= 50)) || angle < -180 || angle > 180 || dist < 0 ||
       units < 0 || units > 4)
     return 0;
   if (type != wz.type || angle != wz.angle) {

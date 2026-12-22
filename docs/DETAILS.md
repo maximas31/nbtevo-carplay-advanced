@@ -105,11 +105,12 @@ windscreen HUD, and a highway exit shows its number.
 ### Waze (test)
 
 Waze sends no CarPlay route guidance, so there is nothing for the cluster to show. *Tester options > Waze arrows (test)* reads
-Waze's own turn card off the CarPlay screen instead: the arrow (straight, slight, turn, sharp or U-turn, left or right) and the
-distance ("350 m", "1.2 km", "800 ft"). The street and roundabouts are not read. It works only while Waze is on the CarPlay screen
+Waze's own turn card off the CarPlay screen instead: the arrow (straight, slight, turn, sharp or U-turn, left or right, and a
+roundabout's exit direction) and the distance ("350 m", "1.2 km", "800 ft"). The street and the exit number are not read. It works only while Waze is on the CarPlay screen
 and only through clusterhud; when the iPhone sends route guidance of its own (Apple Maps, Google Maps), that wins. A small reader
 process takes one picture every one to three seconds, so the arrow may lag a turn by that much. **Not tested in a car**: it has
-been checked on pictures of one real Waze turn (right, 50 m) and on drawn cards. Developer notes: AGENTS.md, "Waze arrows".
+been checked on pictures of one real Waze turn from a car, on Waze's own cards in Apple's CarPlay Simulator (left, right and four
+roundabout exits) and on drawn cards. Developer notes: AGENTS.md, "Waze arrows".
 
 ### Arrow style
 

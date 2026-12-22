@@ -13,13 +13,17 @@
 //     its rows down to the grey line (or the end of the black);
 //   * the first row of white (every channel > 128) in the card, bounded by empty rows: the arrow is its first column group (the
 //     ink between empty columns), the distance the rest;
-//   * the arrow: its largest 8-connected piece. A hole (a roundabout's ring) or a shape it cannot read: no result. The two ends of
+//   * a roundabout: the way driven is white, the rest of the ring dark grey (58, 63, 66), so the ring closes only with the grey
+//     (every channel > 45). Exit angle = from the hole's centre to the arrow's tip, to 45 degrees, as type 6. The way in is a white
+//     stub under the ring; Waze's U-turn has none (its head comes down beside the ring);
+//   * another arrow: its largest 8-connected piece. A hole or a shape it cannot read: no result. The two ends of
 //     its longest path; the head is the end with more ink near it. Direction in = from the tail's first tenth to the path's 15-30 %,
 //     out = from 55-70 % to the last 15 %; the angle between them gives straight, slight, turn, sharp or U-turn, left or right;
 //   * the distance: the biggest gap splits the number from the unit. Each digit is matched against wazeglyphs.h's templates (cells,
 //     height and top against the first digit's, width), the unit word as a whole. "1,2 km" and "1.2 km" both read 1.2.
-// Tested on the computer (tests/test_wazecard.py) on drawn cards and, where present locally, on frames from one car. Only one real
-// Waze turn has been read so far (right, 50 m): other arrows are drawn by the test, not taken from Waze.
+// Tested on the computer (tests/test_wazecard.py) on drawn cards and, where present locally, on frames from one car (right, 50 m) and
+// Waze 5.30's own cards from Apple's CarPlay Simulator (2026-12-22, day, right-hand traffic): right, left, and a roundabout's right,
+// straight, left and U-turn exits. Slight and sharp arrows, a plain U-turn and night colours are drawn by the test only.
 #pragma once
 #include "wazeglyphs.h"
 
@@ -49,7 +53,7 @@ enum Why {
   kNoCard,       // no black card
   kNoRow,        // a card without a first row of ink
   kNoArrow,      // no arrow piece, or too small
-  kArrowHole,    // a ring: a roundabout (not read yet)
+  kArrowHole,    // a ring whose exit is not read
   kArrowShape,   // a shape the rules below do not know
   kNoDistance,   // no digits, or one that matches nothing
   kNoUnit,       // a unit word that matches nothing
@@ -62,8 +66,8 @@ inline const char *whyText(int w) {
 
 struct Result {
   int why;
-  int type, angle;  // iAP2 maneuver type (3 straight, 49 / 50 slight left / right, 1 / 2 left / right, 47 / 48 sharp, 4 U-turn) and
-                    // exit angle (positive = right)
+  int type, angle;  // iAP2 maneuver type (3 straight, 49 / 50 slight left / right, 1 / 2 left / right, 47 / 48 sharp, 4 U-turn, 6
+                    // roundabout) and exit angle (positive = right)
   u32 dist_m;       // metres
   int units;        // iAP2 units of the text: 0 km, 1 mi, 2 m, 3 yd, 4 ft
   char dist_s[16];  // the text as read, "50 m"
@@ -87,11 +91,14 @@ struct Pic {
     const u8 *p = at(x, y);
     return p[0] <= 12 && p[1] <= 12 && p[2] <= 12;
   }
-  bool white(int x, int y) const {
+  bool over(int x, int y, int v) const {
     if (lb && (y < by0 || y > by1 || x <= lb[y - by0] || x >= rb[y - by0]))
       return false;
     const u8 *p = at(x, y);
-    return p[0] > 128 && p[1] > 128 && p[2] > 128;
+    return p[0] > v && p[1] > v && p[2] > v;
+  }
+  bool white(int x, int y) const {
+    return over(x, y, 128);
   }
 };
 
@@ -285,7 +292,117 @@ inline int angleClass(int ix, int iy, int ox, int oy, bool *right) {
     return 3;
   return 4;
 }
-inline int readArrow(const Pic &p, int a, int b, int y0, int y1, Result &r) {
+// g_dist = 1 for the background of g_mask the outside reaches (4-connected, from the empty border)
+inline void floodOutside(int w, int h) {
+  int qh = 0, qt = 0;
+  for (int i = 0; i < w * h; i++)
+    g_dist[i] = 0;
+  g_queue[qt++] = 0;
+  g_dist[0] = 1;
+  while (qh < qt) {
+    int i = g_queue[qh++], y = (int)udiv((u32)i, (u32)w), x = i - y * w;
+    const int dx[4] = { 1, -1, 0, 0 }, dy[4] = { 0, 0, 1, -1 };
+    for (int k = 0; k < 4; k++) {
+      int nx = x + dx[k], ny = y + dy[k];
+      if (nx >= 0 && ny >= 0 && nx < w && ny < h && !g_mask[ny * w + nx] && !g_dist[ny * w + nx]) {
+        g_dist[ny * w + nx] = 1;
+        g_queue[qt++] = ny * w + nx;
+      }
+    }
+  }
+}
+// The roundabout whose white part is the ink box [a, b] x [top, bot]: kOk (type 6 and the exit angle), kArrowHole (a ring, its exit not
+// read) or kNoArrow (no ring: a turn). xmax: the distance's first column, not to be touched.
+inline int readRing(const Pic &p, int a, int b, int top, int bot, int xmax, Result &r) {
+  // the grey part can lie left, right and above of the white one
+  int s = (b - a > bot - top ? b - a : bot - top) + 1;
+  int x0 = a - s, y0 = top - s / 2, x1 = b + s / 2, y1 = bot + 2;
+  if (x0 < 0)
+    x0 = 0;
+  if (y0 < p.by0)
+    y0 = p.by0;
+  if (x1 > xmax - 2)
+    x1 = xmax - 2;
+  if (y1 > p.by1)
+    y1 = p.by1;
+  int w = x1 - x0 + 3, h = y1 - y0 + 3;  // one empty pixel around it
+  if (w > kMaxA || h > kMaxA || w < 8 || h < 8)
+    return kNoArrow;
+  int start = -1;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      int px = x0 + x - 1, py = y0 + y - 1;
+      bool in = x > 0 && y > 0 && x < w - 1 && y < h - 1;
+      g_mask[y * w + x] = in && p.over(px, py, 45);
+      if (start < 0 && in && px >= a && px <= b && py >= top && p.white(px, py))
+        start = y * w + x;
+    }
+  if (start < 0)
+    return kNoArrow;
+  int far;
+  bfs(w, h, start, &far);  // the piece the white arrow is part of
+  for (int i = 0; i < w * h; i++)
+    g_mask[i] = g_dist[i] ? 1 : 0;
+  floodOutside(w, h);
+  u32 n = 0, sx = 0, sy = 0;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      if (!g_mask[y * w + x] && !g_dist[y * w + x]) {
+        n++;
+        sx += (u32)x;
+        sy += (u32)y;
+      }
+  if (n < 20)
+    return kNoArrow;
+  int cx = (int)udiv(sx * 4 + n / 2, n), cy = (int)udiv(sy * 4 + n / 2, n);  // the centre, quarter pixels
+  int rr = (int)udiv(n * 16u * 113u, 355u);                                  // the hole's radius squared, quarter pixels
+  // the stub of the way in: white straight under the ring; without it only the U-turn's shape is known
+  int stub = 0, best = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    int tx = 0, ty = 0, k = 0;
+    for (int y = 1; y < h - 1; y++)
+      for (int x = 1; x < w - 1; x++) {
+        if (!g_mask[y * w + x] || !p.white(x0 + x - 1, y0 + y - 1))
+          continue;
+        int dx = x * 4 - cx, dy = y * 4 - cy, d2 = dx * dx + dy * dy;
+        if (dy > 0 && dx * dx < rr) {  // under the ring's hole
+          // 1.7 to 2.1 radii down: past the ring's own line, above the U-turn's head, which reaches under the hole
+          stub += !pass && dx * dx * 16 < rr && d2 * 10 > rr * 29 && d2 * 10 < rr * 44;
+          continue;
+        }
+        if (!pass) {
+          if (d2 > best)
+            best = d2;
+        } else if (d2 * 100 >= best * 87) {  // the tip: the farthest pixels (within 7 % of the distance)
+          tx += dx;
+          ty += dy;
+          k++;
+        }
+      }
+    if (!pass)
+      continue;
+    if (!k || best < rr * 5)  // the head stands well outside the ring
+      return kArrowHole;
+    r.in_x = 0;
+    r.in_y = -1;
+    r.out_x = tx;
+    r.out_y = ty;
+    if (!stub) {
+      if (ty <= 0)
+        return kArrowHole;
+      r.angle = -180;
+    } else {
+      bool right;
+      int c = angleClass(0, -64, tx, ty, &right);
+      if (c == 4)
+        return kArrowHole;
+      r.angle = c * (right ? 45 : -45);
+    }
+  }
+  r.type = 6;
+  return kOk;
+}
+inline int readArrow(const Pic &p, int a, int b, int y0, int y1, int xmax, Result &r) {
   int top, bot;
   inkBox(p, a, b, y0, y1, &top, &bot);
   int w = b - a + 3, h = bot - top + 3;  // one empty pixel around it
@@ -295,6 +412,11 @@ inline int readArrow(const Pic &p, int a, int b, int y0, int y1, Result &r) {
   r.ax1 = b;
   r.ay0 = top;
   r.ay1 = bot;
+  {
+    int k = readRing(p, a, b, top, bot, xmax, r);
+    if (k != kNoArrow)
+      return k;
+  }
   for (int i = 0; i < w * h; i++)
     g_mask[i] = 0;
   int start = -1, n = 0;
@@ -332,24 +454,9 @@ inline int readArrow(const Pic &p, int a, int b, int y0, int y1, Result &r) {
   }
   if (n < 20)
     return kNoArrow;
-  // a hole: background the outside cannot reach (4-connected over the border-padded box)
+  // a hole: background the outside cannot reach
   {
-    int qh = 0, qt = 0;
-    for (int i = 0; i < w * h; i++)
-      g_dist[i] = 0;
-    g_queue[qt++] = 0;
-    g_dist[0] = 1;
-    while (qh < qt) {
-      int i = g_queue[qh++], y = (int)udiv((u32)i, (u32)w), x = i - y * w;
-      const int dx[4] = { 1, -1, 0, 0 }, dy[4] = { 0, 0, 1, -1 };
-      for (int k = 0; k < 4; k++) {
-        int nx = x + dx[k], ny = y + dy[k];
-        if (nx >= 0 && ny >= 0 && nx < w && ny < h && !g_mask[ny * w + nx] && !g_dist[ny * w + nx]) {
-          g_dist[ny * w + nx] = 1;
-          g_queue[qt++] = ny * w + nx;
-        }
-      }
-    }
+    floodOutside(w, h);
     int holes = 0;
     for (int i = 0; i < w * h; i++)
       holes += !g_mask[i] && !g_dist[i];
@@ -452,6 +559,46 @@ inline char readGlyph(const Pic &p, int x0, int x1, int y0, int y1, int refTop, 
   }
   return best <= 160 ? c : 0;  // 40 cells of 96 wrong: nothing
 }
+// A decimal point under the digit's overhang ("7.2": no empty column between them) is a piece of its own, low and small. True: [x0, x1] x
+// [*y0, *y1] is digit and point; *y0, *y1 become the digit's own rows and *x1d its last column.
+inline bool pointUnderDigit(const Pic &p, int x0, int x1, int *y0, int *y1, int *x1d) {
+  int w = x1 - x0 + 3, h = *y1 - *y0 + 3, big = 0, small = 0, pieces = 0, far;
+  if (w > kMaxA || h > kMaxA)
+    return false;
+  int bx = 0, bt = 0, bb = 0, st = 0, sb = 0, sl = 0, sr = 0;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      g_mask[y * w + x] = x > 0 && y > 0 && x < w - 1 && y < h - 1 && p.white(x0 + x - 1, *y0 + y - 1);
+  for (int i = 0; i < w * h; i++) {
+    if (!g_mask[i])
+      continue;
+    if (++pieces > 2)
+      return false;
+    int k = bfs(w, h, i, &far), l = w, rt = 0, t = h, b = 0;
+    for (int q = 0; q < k; q++) {
+      int y = (int)udiv((u32)g_queue[q], (u32)w), x = g_queue[q] - y * w;
+      l = x < l ? x : l;
+      rt = x > rt ? x : rt;
+      t = y < t ? y : t;
+      b = y > b ? y : b;
+      g_mask[g_queue[q]] = 0;
+    }
+    if (k > big) {
+      small = big, st = bt, sb = bb, sr = bx;
+      big = k, bt = t, bb = b, bx = rt;
+      if (small)
+        sl = 0;
+    } else
+      small = k, st = t, sb = b, sr = rt, sl = l;
+  }
+  int H = bb - bt + 1;
+  if (pieces != 2 || !small || st < bt + H / 2 || (sb - st + 1) * 2 > H || (sl && (sr - sl + 1) * 3 > H))
+    return false;
+  *y1 = *y0 + bb - 1;
+  *y0 = *y0 + bt - 1;
+  *x1d = x0 + bx - 1;
+  return true;
+}
 inline int readUnit(const Pic &p, int x0, int x1, int y0, int y1) {
   u32 bits[4];
   sample(p, x0, x1, y0, y1, 16, 8, bits);
@@ -477,14 +624,16 @@ inline int readDistance(const Pic &p, const Span *g, int n, int y0, int y1, Resu
       gap = g[i].a - g[i - 1].b;
       split = i;
     }
-  u32 whole = 0, tenths = 0;
+  u32 whole = 0, tenths = 0, frac = 0;
   int dec = -1, k = 0, refTop = 0, refH = 0;
   for (int i = 0; i < split; i++) {
     int t, b;
     inkBox(p, g[i].a, g[i].b, y0, y1, &t, &b);
     if (b < t)
       return kNoDistance;
-    char c = readGlyph(p, g[i].a, g[i].b, t, b, refTop, refH);
+    int last = g[i].b;
+    bool point = dec < 0 && pointUnderDigit(p, g[i].a, g[i].b, &t, &b, &last);
+    char c = readGlyph(p, g[i].a, last, t, b, refTop, refH);
     if (!refH) {
       if (c < '0' || c > '9')
         return kNoDistance;
@@ -494,9 +643,10 @@ inline int readDistance(const Pic &p, const Span *g, int n, int y0, int y1, Resu
     if (c >= '0' && c <= '9') {
       if (dec < 0)
         whole = whole * 10 + (u32)(c - '0');
-      else if (dec == 0) {
-        tenths = (u32)(c - '0');
-        dec = 1;
+      else {
+        if (dec++ == 0)
+          tenths = (u32)(c - '0');
+        frac = frac * 10 + (u32)(c - '0');
       }
     } else if ((c == '.' || c == ',') && dec < 0)
       dec = 0;
@@ -504,8 +654,24 @@ inline int readDistance(const Pic &p, const Span *g, int n, int y0, int y1, Resu
       return kNoDistance;
     if (k < 10)
       r.dist_s[k++] = c == ',' ? '.' : c;
+    if (point) {
+      dec = 0;
+      if (k < 10)
+        r.dist_s[k++] = '.';
+    }
     if (whole > 99999)
       return kNoDistance;
+  }
+  if (dec >= 3) {  // "1,000 ft": three digits after the mark are thousands
+    if (dec > 3)
+      return kNoDistance;
+    whole = whole * 1000 + frac;
+    tenths = 0;
+    int j = 0;
+    for (int i = 0; i < k; i++)
+      if (r.dist_s[i] != '.')
+        r.dist_s[j++] = r.dist_s[i];
+    k = j;
   }
   int t = y1, b = y0;
   for (int i = split; i < n; i++) {
@@ -556,7 +722,7 @@ inline int read(Pic p, Result &r) {
   int n = columnGroups(p, x0, x1, y0, y1, g, 24);
   if (n < 1)
     return r.why = kNoRow;
-  r.why = readArrow(p, g[0].a, g[0].b, y0, y1, r);
+  r.why = readArrow(p, g[0].a, g[0].b, y0, y1, n > 1 ? g[1].a : x1, r);
   if (r.why != kOk)
     return r.why;
   r.why = readDistance(p, g + 1, n - 1, y0, y1, r);

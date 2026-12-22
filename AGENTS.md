@@ -1993,16 +1993,22 @@ Tester options > *Waze arrows (test)* (switch `waze_arrows`, menu ids 1205-1212,
   Output, one write: `CPW1 <seq> <type> <angle> <metres> <units> <text>` or `CPW1 <seq> none`. Log
   `/dev/shmem/carplaymenu-waze.log` (what it reads when that changes, and a small picture of an arrow it could not read).
 - **Recogniser** (`src/wazecard.h`, freestanding: no floats, `udiv`): the black card (every channel <= 12) at the top left, down to
-  the grey line above "and then"; its first ink row; the first column group is the arrow, the rest the distance. Arrow: largest
-  8-connected piece, a hole = roundabout (not read), the longest path's ends, the head = the end whose cross-section 8-22 % in is
+  the grey line above "and then"; its first ink row; the first column group is the arrow, the rest the distance. Roundabout
+  (`readRing`): Waze draws the way driven white and the rest of the ring dark grey (58, 63, 66), so the ring closes only with the
+  grey (> 45); exit angle = the hole's centre to the arrow's tip, to 45 degrees, as type 6; no white stub under the ring = the U-turn
+  exit (-180). The exit's number is not on the card. Before that all four exits were read as turns (straight on as slight left).
+  Another arrow: largest 8-connected piece, a hole = not read, the longest path's ends, the head = the end whose cross-section 8-22 % in is
   wider; in = tail 0-10 % to 15-30 %, out = 55-70 % to 85-100 %; classes at 22.5 / 67.5 / 112.5 / 157.5 degrees (iAP2 types 3,
   49/50, 1/2, 47/48, 4). Digits: 8 x 12 cells plus height, top and width against the first digit (`wazeglyphs.h`); a small mark low in
-  the line is the decimal point (or comma). Units: the whole word, 16 x 8 cells (m, km, ft, mi, yd, м, км).
+  the line is the decimal point (or comma), also under a 7's overhang (`pointUnderDigit`: "7.2 km" was read as 72); three digits
+  after it are thousands. Units: the whole word, 16 x 8 cells (m, km, ft, mi, yd, м, км).
 - **Consumer** (`rghook.c`, `RGHOOK_CHS` only): `rg_view_get` hands the reader's line to the clusterhud worker while the iPhone guides
   no route of its own and the line's `seq` changed within 6 s (`rg_waze_view`); it keeps `/dev/shmem/carplaymenu-waze.native` while
   the iPhone does guide. After identification it starts the clusterhud client without waiting for a route message.
 - **Tests**: `tests/test_wazecard.py` (drawn cards in Arial Bold or DejaVu Sans Bold, the reader against a fake `/dev/screen`, the
   line parser). `WAZE_FRAMES=<dir>` also reads real frames (`*-ok.ppm.gz`, `*-trace.ppm.gz`), which stay out of the repository;
-  the only real sample so far is a right turn at 50 m from an F22.
-- **Open**: whether the debug picture in `/dev/screen` is current on every unit and how long a read takes there; Waze's other arrows
-  (only one real one seen); day and night cards are both black in the frames seen.
+  from the car there is only a right turn at 50 m (F22). Waze 5.30's own cards were read in Apple's CarPlay Simulator (2026-12-22, an
+  iPhone, 800 x 480, day colours): left, right, a roundabout's right, straight, left and U-turn exits, "head to the route" (no card).
+- **Open**: whether the debug picture in `/dev/screen` is current on every unit and how long a read takes there; Waze's
+  slight, sharp and plain U-turn arrows, roundabouts in left-hand traffic and with exits between the four seen, a real "7.x km", "1/4 mi"
+  (read as 174 mi, if Waze ever writes it); day and night cards are both black in the frames seen.
